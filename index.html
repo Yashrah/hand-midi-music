@@ -496,7 +496,8 @@ function updateHud() {
   const base = (ctx?.baseLatency || 0) * 1000;
   const out = ctx?.outputLatency != null ? ctx.outputLatency * 1000 : null;
   const audio = out != null ? Math.max(out, base) : base;
-  const audioLine = `audio out  ${audio.toFixed(0)} ms${out == null ? ' (buffer only)' : ''}\n`;
+  const audioLine = `audio out  ${audio.toFixed(0)} ms${out == null ? ' (buffer only)' : ''} · ` +
+    `${ctx ? (ctx.state === 'running' ? 'on' : 'BLOCKED – tap the screen') : 'off'} · level ${(level * 100).toFixed(0)}%\n`;
   if (role === 'view') {
     const r = net.remote, live = r && performance.now() - net.lastRx < 1000;
     const hop = net.rtt != null ? net.rtt / 2 : null;
@@ -629,6 +630,7 @@ $('statsBtn').onclick = () => {
 // tap the screen = play directly (touch-latency baseline)
 ui.addEventListener('pointerdown', e => {
   if (!tapVoice) return;
+  if (ctx.state !== 'running') ctx.resume(); // browsers can suspend audio; any tap brings it back
   tap.down = true; tap.idx = noteIndexAt(e.clientY / H, null);
   tapVoice.on(notes[tap.idx]);
   ripple(e.clientX, e.clientY);
