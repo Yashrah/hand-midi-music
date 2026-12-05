@@ -6,6 +6,7 @@
 const BASE = 'https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM';
 const FLAT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
 const STRIDE = 3;
+const SKIP = 0.02; // bowed and blown samples start with ~20-40 ms of quiet bow / breath noise; start just inside it
 // these die away on their own; looping them would repeat the pluck
 const PLUCKED = new Set(['orchestral_harp', 'celesta', 'acoustic_guitar_nylon', 'dulcimer', 'timpani', 'koto', 'sitar', 'pizzicato_strings']);
 const midiHz = m => 440 * Math.pow(2, (m - 69) / 12);
@@ -68,7 +69,7 @@ export class SectionVoice {
     s.buffer = bank.buffers.get(k);
     s.playbackRate.value = midiHz(m) / midiHz(k);
     s.loop = !PLUCKED.has(this.instrument); s.loopStart = Math.min(0.6, s.buffer.duration * 0.3); s.loopEnd = s.buffer.duration * 0.95;
-    s.connect(this.filter); s.start();
+    s.connect(this.filter); s.start(0, s.loop ? SKIP : 0);
     this.src = s; this.key = k;
     return true;
   }

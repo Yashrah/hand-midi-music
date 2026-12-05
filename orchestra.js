@@ -55,7 +55,7 @@ export class HandPlayer {
     this.leadMidi = new MidiVoice(channelFor(this.instrument));
     this.harm = p.harmonySections.length ? Array.from({ length: HARMONY_POOL }, (_, i) => {
       const inst = p.harmonySections[i % p.harmonySections.length];
-      return { voice: new SectionVoice(inst, { attack: dyn.attack * 1.5, release: dyn.release * 1.3, gain: 0.7 }), midi: new MidiVoice(channelFor(inst)) };
+      return { voice: new SectionVoice(inst, { attack: dyn.swell ?? dyn.attack * 1.5, release: dyn.release * 1.3, gain: 0.7 }), midi: new MidiVoice(channelFor(inst)) };
     }) : [];
     for (const inst of this.instruments) loadInstrument(inst); // warm the cache so switching is instant
     if (was != null) this.on(was);
