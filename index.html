@@ -332,7 +332,10 @@ function ripple(x, y, amp = 1) {
 
 function frame(now) {
   const t = now / 1000, m = Math.min(W, H);
-  for (const st of Object.values(hands)) if (st.down && now - st.seen > 400) { st.down = false; st.voice?.off(); }
+  for (const st of Object.values(hands)) {
+    if (st.down && now - st.seen > 400) { st.down = false; st.voice?.off(); }
+    if (st.seen && now - st.seen > 250 && !st.idled) { st.idled = true; st.voice?.idle?.(); } // hand gone: stop its wave layer
+  }
   // audio level -> orb size
   if (analyser) {
     analyser.getByteTimeDomainData(wave);
@@ -417,7 +420,7 @@ function processResults(res, srcW, srcH) {
     const st = hands[key];
     const palm = dist(pts[0], pts[9]) || 1;
     const pinch = dist(pts[4], pts[8]) / palm;
-    st.pts = pts; st.size = palm; st.seen = now;
+    st.pts = pts; st.size = palm; st.seen = now; st.idled = false;
     st.x = (pts[4].x + pts[8].x) / 2; st.y = (pts[4].y + pts[8].y) / 2;
 
     // continuous dimensions
@@ -674,7 +677,7 @@ function setScale(i) {
 const route = () => ({ browser: outIdx !== 1, midi: outIdx !== 0 });
 const scaleRef = () => ({ steps: SCALES[scaleIdx].steps, root: profile.root ?? 0 });
 function applyProfile(i, silent) {
-  for (const st of Object.values(hands)) { st.voice?.off(); st.down = false; }
+  for (const st of Object.values(hands)) { st.voice?.off(); st.voice?.dispose?.(); st.down = false; }
   techno?.stop();
   profIdx = i % ALL_PROFILES.length; profile = ALL_PROFILES[profIdx];
   SCALES = profile.scales; BASE_MIDI = profile.base; OCTAVES = profile.octaves; scaleIdx = 0; buildNotes();

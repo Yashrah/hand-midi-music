@@ -16,6 +16,7 @@ export class TechnoEngine {
   constructor(route) {
     this.route = route; this.bpm = 128; this.step = 0; this.next = 0; this.timer = null;
     this.cutoff = 0.4; this.hatDensity = 0.3; this.drop = false; this.bassNote = 33; this.running = false;
+    this.waves = { Left: 0, Right: 0 }; this.height = 0.5; this.pulse = 0; // pulse: 1 on each kick, read by the visuals
     const c = sampler.ctx;
     this.master = c.createGain(); this.master.gain.value = 0.9; this.master.connect(sampler.out);
     this.filter = c.createBiquadFilter(); this.filter.type = 'lowpass'; this.filter.Q.value = 6; this.filter.connect(this.master);
@@ -26,7 +27,7 @@ export class TechnoEngine {
     this.noise = buf;
   }
   start() { if (this.running) return; this.running = true; this.next = sampler.ctx.currentTime + 0.05; this.step = 0; this.timer = setInterval(() => this.tick(), 25); }
-  stop() { this.running = false; clearInterval(this.timer); this.master.gain.setTargetAtTime(0, sampler.ctx.currentTime, 0.05); setTimeout(() => { this.master.gain.value = 0.9; }, 400); }
+  stop() { this.running = false; clearInterval(this.timer); this.waves = { Left: 0, Right: 0 }; this.riser.set(0, 0.5, 'riser'); this.setDrop(false); this.master.gain.setTargetAtTime(0, sampler.ctx.currentTime, 0.05); setTimeout(() => { this.master.gain.value = 0.9; }, 400); }
   setTempo(bpm) { if (bpm >= 100 && bpm <= 160) this.bpm += (bpm - this.bpm) * 0.3; }
   midi(ch, note, dur, vel = 110) { if (!this.route().midi) return; noteOn(ch, note, vel); setTimeout(() => noteOff(ch, note), dur * 1000); }
   env(g, t, peak, dur) { g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + 0.003); g.gain.exponentialRampToValueAtTime(0.001, t + dur); }
@@ -45,7 +46,7 @@ export class TechnoEngine {
     const c = sampler.ctx, spb = 60 / this.bpm / 4, browser = this.route().browser;
     while (this.next < c.currentTime + 0.1) {
       const t = this.next, s = this.step;
-      if (KICK[s]) { if (browser) this.kick(t); else this.midi(DRUM_CH, 36, 0.1); }
+      if (KICK[s]) { this.pulse = 1; if (browser) this.kick(t); else this.midi(DRUM_CH, 36, 0.1); }
       if (!this.drop) {
         const hat = HAT8[s] || (s % 2 === 1 && Math.random() < this.hatDensity) || (this.hatDensity > 0.8 && s % 2 === 0);
         if (hat) { if (browser) this.burst(t, 7000, 'highpass', HAT8[s] ? 0.07 : 0.035, 0.25); this.midi(DRUM_CH, 42, 0.05, 80); }
@@ -93,7 +94,11 @@ export class TechnoPlayer { // one per hand; Right = stabs + filter + tempo, Lef
     const e = this.engine;
     if (this.key === 'Right') { e.cutoff = y01; if (g.beat && !g.pinch.index && g.bpm) e.setTempo(g.bpm); }
     else { e.hatDensity = y01; e.setDrop(g.fist); }
-    e.riser.set(g.wave, y01, 'riser');
+    e.waves[this.key] = g.wave;
+    e.riser.set(Math.max(e.waves.Left, e.waves.Right), y01, 'riser');
   }
+  idle() { const e = this.engine; e.waves[this.key] = 0; e.riser.set(Math.max(e.waves.Left, e.waves.Right), 0.5, 'riser'); if (this.key === 'Left') e.setDrop(false); }
+  dispose() { this.idle(); }
+  active() { return []; }
   status() { return this.key === 'Right' ? `stab · filter ${Math.round(this.engine.cutoff * 100)}% · ${Math.round(this.engine.bpm)} bpm` : `bass · hats ${Math.round(this.engine.hatDensity * 100)}%${this.engine.drop ? ' · DROP' : ''}`; }
 }

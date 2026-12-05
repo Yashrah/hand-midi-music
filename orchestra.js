@@ -27,6 +27,11 @@ export class WaveLayer { // noise swell ('breath' / 'riser') driven by how much 
     this.amp.gain.setTargetAtTime(amount * (kind === 'riser' ? 0.5 : 0.22), t, amount > this.last ? 0.08 : 0.5);
     this.last = amount;
   }
+  dispose() {
+    const t = sampler.ctx.currentTime;
+    this.amp.gain.cancelScheduledValues(t); this.amp.gain.setTargetAtTime(0, t, 0.05);
+    try { this.src.stop(t + 0.5); } catch {}
+  }
 }
 
 export class HandPlayer {
@@ -92,6 +97,15 @@ export class HandPlayer {
   }
   applySound() {}
   sync() { if (this.m != null) { const m = this.m; this.off(); this.on(m); } else this.off(); } // after an output switch
+  idle() { this.wave.set(0, 0.5, 'breath'); }   // hand left the frame
+  dispose() { this.off(); this.wave.dispose(); }
+  // which sections are sounding, for the visuals: [{ inst, level }]
+  active() {
+    if (this.m == null) return [];
+    const a = [{ inst: this.instrument, level: 1 }];
+    if (this.harmonyOn) for (const h of this.harm) if (h.voice.note != null) a.push({ inst: h.voice.instrument, level: 0.6 });
+    return a;
+  }
 
   // g: gesture state from gestures.js. y01: hand height, 0 bottom .. 1 top.
   gesture(g, y01) {

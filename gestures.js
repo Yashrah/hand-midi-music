@@ -60,12 +60,12 @@ export function updateGestures(g, pts, key, now) {
     const sp = Math.hypot(c.x - a.x, c.y - a.y) / dt / palm;      // palms per ms
     g.speed = g.speed + (clamp01(sp * 250) - g.speed) * 0.3;
     // wave: count horizontal direction flips with enough travel
-    const vx = c.x - b.x, sgn = Math.abs(vx) > palm * 0.03 ? Math.sign(vx) : 0;
+    const vx = c.x - b.x, sgn = Math.abs(vx) > palm * 0.05 ? Math.sign(vx) : 0;
     if (sgn && g.vxSign && sgn !== g.vxSign) g.flips.push(now);
     if (sgn) g.vxSign = sgn;
     g.flips = g.flips.filter(t => now - t < 1000);
     const travel = Math.max(...h.map(p => p.x)) - Math.min(...h.map(p => p.x));
-    const waveNow = g.flips.length >= 2 && travel > palm * 0.4 ? clamp01((g.flips.length - 1) / 5) : 0;
+    const waveNow = g.flips.length >= 3 && travel > palm * 0.6 ? clamp01((g.flips.length - 2) / 4) : 0; // 3+ reversals a second = a deliberate wave
     g.wave = g.wave + (waveNow - g.wave) * (waveNow > g.wave ? 0.25 : 0.1);
     // beat: a downward stroke with real speed that turns upward (the ictus)
     const vy = (c.y - b.y) / Math.max(1, c.t - b.t) * 16.7; // px per frame at 60 fps
