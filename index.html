@@ -3,39 +3,41 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Hand Music – latency demo</title>
+<title>Hand Music</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #07070c; color: #fff; overflow: hidden;
+  html, body { margin: 0; height: 100%; background: #fff; color: #1a1a2e; overflow: hidden;
     font-family: -apple-system, system-ui, sans-serif; touch-action: none; user-select: none; -webkit-user-select: none; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
   video { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-  #hud { position: fixed; top: max(8px, env(safe-area-inset-top)); left: 10px; font: 11px/1.45 ui-monospace, Menlo, monospace;
-    background: rgba(0,0,0,.55); padding: 6px 9px; border-radius: 8px; white-space: pre; pointer-events: none; }
+  #hud { position: fixed; top: max(8px, env(safe-area-inset-top)); left: 10px; font: 10.5px/1.45 ui-monospace, Menlo, monospace;
+    background: rgba(255,255,255,.6); color: #334; padding: 6px 9px; border-radius: 8px; white-space: pre; pointer-events: none; }
   #bar { position: fixed; bottom: max(12px, env(safe-area-inset-bottom)); left: 0; right: 0; display: flex; gap: 8px; justify-content: center; }
-  button { font: 600 14px system-ui, sans-serif; color: #fff; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.25);
-    padding: 10px 14px; border-radius: 999px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  button { font: 600 13px system-ui, sans-serif; color: #223; background: rgba(255,255,255,.55); border: 1px solid rgba(40,40,80,.18);
+    padding: 9px 13px; border-radius: 999px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
   #start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 18px; background: #07070c; text-align: center; padding: 24px; z-index: 5; }
-  #start h1 { margin: 0; font-size: 28px; }
-  #start p { margin: 0; max-width: 340px; opacity: .75; line-height: 1.45; font-size: 15px; }
-  #go { font-size: 18px; padding: 14px 34px; background: #6c5cff; border: 0; }
-  #msg { color: #ffb080; min-height: 1.4em; font-size: 14px; }
+    gap: 16px; text-align: center; padding: 24px; z-index: 5; color: #fff;
+    background: radial-gradient(circle at 50% 50%, #7f9bff 0, #3060ff 28%, #fff 62%); }
+  #start h1 { margin: 0; font-size: 26px; }
+  #start p { margin: 0; max-width: 270px; line-height: 1.45; font-size: 14px; }
+  #go { font-size: 16px; padding: 12px 30px; color: #fff; background: rgba(255,255,255,.22); border: 1px solid rgba(255,255,255,.5); }
+  #msg { min-height: 1.4em; font-size: 13px; }
+  .hidden { display: none !important; }
 </style>
 </head>
 <body>
 <video id="video" playsinline muted autoplay></video>
-<canvas id="c"></canvas>
+<canvas id="gl"></canvas>
+<canvas id="ui"></canvas>
 <div id="hud">–</div>
 <div id="bar">
-  <button id="soundBtn">Sound: Soft</button>
+  <button id="soundBtn">Sound: Space</button>
   <button id="scaleBtn">Scale: Pentatonic</button>
-  <button id="camBtn">Camera: on</button>
+  <button id="statsBtn">Stats: on</button>
 </div>
 <div id="start">
   <h1>Hand Music</h1>
-  <p><b>Pinch</b> thumb + index to play a note. <b>Raise or lower</b> your hand to change it.
-     Each hand is its own voice (left hand is an octave lower). Tap the screen to play a note
-     directly, to compare against touch latency.</p>
+  <p><b>Pinch</b> to play. <b>Height</b> picks the note, <b>opening your fingers</b> brightens it,
+     <b>moving closer</b> makes it drier, <b>tilting</b> adds shimmer. Two hands, two voices.</p>
   <button id="go">Start</button>
   <div id="msg"></div>
 </div>
@@ -46,13 +48,15 @@ const MP_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}`;
 const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 
 const $ = id => document.getElementById(id);
-const video = $('video'), canvas = $('c'), g = canvas.getContext('2d'), hud = $('hud');
+const video = $('video'), glc = $('gl'), ui = $('ui'), g = ui.getContext('2d'), hud = $('hud');
+const clamp01 = v => Math.max(0, Math.min(1, v));
+const lerp = (a, b, k) => a + (b - a) * k;
 
 // ---------- music config ----------
 const SOUNDS = [
-  { name: 'Soft', type: 'triangle', cutoff: 4000 },
-  { name: 'Flute', type: 'sine', cutoff: 6000 },
-  { name: 'Strings', type: 'sawtooth', cutoff: 2200 },
+  { name: 'Space', t1: 'sawtooth', t2: 'sawtooth', octave: 0, attack: 0.05, release: 0.5, glide: 0.04 },
+  { name: 'Glass', t1: 'sine', t2: 'triangle', octave: 0, attack: 0.004, release: 0.3, glide: 0.005 },
+  { name: 'Deep', t1: 'triangle', t2: 'sawtooth', octave: -12, attack: 0.09, release: 0.8, glide: 0.06 },
 ];
 const SCALES = [
   { name: 'Pentatonic', steps: [0, 2, 4, 7, 9] },
@@ -61,12 +65,12 @@ const SCALES = [
   { name: 'Chromatic', steps: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] },
 ];
 const NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
-const BASE_MIDI = 60;          // C4 at the bottom of the screen
+const BASE_MIDI = 57;          // A3 at the bottom
 const OCTAVES = 2;
 const TOP = 0.12, BOTTOM = 0.88; // playable vertical region (fraction of screen)
 const PINCH_ON = 0.30, PINCH_OFF = 0.45; // thumb–index distance / palm size
 
-let soundIdx = 0, scaleIdx = 0, showCam = true;
+let soundIdx = 0, scaleIdx = 0, showStats = true;
 let notes = [];
 function buildNotes() {
   notes = [];
@@ -76,158 +80,262 @@ function buildNotes() {
 buildNotes();
 const midiHz = m => 440 * Math.pow(2, (m - 69) / 12);
 const noteName = m => NAMES[m % 12] + (Math.floor(m / 12) - 1);
-const noteHue = m => (m % 12) * 30 + 200;
+const noteHue = m => ((m % 12) * 30 + 220) % 360;
 
-// screen y (0..1) -> note index, with hysteresis so it doesn't flicker on a boundary
 function noteIndexAt(yFrac, prev) {
   const pos = (BOTTOM - yFrac) / (BOTTOM - TOP) * notes.length;
-  if (prev != null && Math.abs(pos - (prev + 0.5)) < 0.65) return prev;
+  if (prev != null && Math.abs(pos - (prev + 0.5)) < 0.65) return prev; // hysteresis
   return Math.max(0, Math.min(notes.length - 1, Math.floor(pos)));
 }
 
 // ---------- audio ----------
-let ctx, master, analyser, wave;
+let ctx, master, analyser, wave, delayIn, reverbIn;
 function initAudio() {
   const AC = window.AudioContext || window.webkitAudioContext;
   ctx = new AC({ latencyHint: 'interactive' });
   master = ctx.createGain(); master.gain.value = 0.8;
   const comp = ctx.createDynamicsCompressor();
-  analyser = ctx.createAnalyser(); analyser.fftSize = 1024;
+  analyser = ctx.createAnalyser(); analyser.fftSize = 512;
   wave = new Uint8Array(analyser.fftSize);
   master.connect(comp); comp.connect(analyser); analyser.connect(ctx.destination);
+
+  // long synthetic reverb tail
+  const conv = ctx.createConvolver(), n = Math.floor(ctx.sampleRate * 4);
+  const buf = ctx.createBuffer(2, n, ctx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2.6);
+  }
+  conv.buffer = buf;
+  reverbIn = ctx.createGain(); reverbIn.gain.value = 0.5;
+  reverbIn.connect(conv); conv.connect(master);
+  // echo feeding the reverb
+  delayIn = ctx.createGain();
+  const delay = ctx.createDelay(1.5), fb = ctx.createGain(), dOut = ctx.createGain();
+  delay.delayTime.value = 0.42; fb.gain.value = 0.42; dOut.gain.value = 0.3;
+  delayIn.connect(delay); delay.connect(fb); fb.connect(delay);
+  delay.connect(dOut); dOut.connect(master); delay.connect(reverbIn);
 }
 class Voice {
   constructor() {
-    this.o1 = ctx.createOscillator(); this.o2 = ctx.createOscillator();
-    this.o2.detune.value = 7;
-    this.filter = ctx.createBiquadFilter(); this.filter.type = 'lowpass';
-    this.gain = ctx.createGain(); this.gain.gain.value = 0;
-    this.pan = ctx.createStereoPanner ? ctx.createStereoPanner() : ctx.createGain();
+    const osc = () => ctx.createOscillator(), gain = v => { const n = ctx.createGain(); n.gain.value = v; return n; };
+    this.o1 = osc(); this.o2 = osc(); this.sub = osc(); this.shim = osc(); this.lfo = osc();
+    this.o2.detune.value = 9; this.sub.type = 'sine'; this.shim.type = 'sine'; this.lfo.frequency.value = 5.2;
+    this.subG = gain(0.45); this.shimG = gain(0); this.vib = gain(0);
+    this.filter = ctx.createBiquadFilter(); this.filter.type = 'lowpass'; this.filter.Q.value = 1.2;
+    this.amp = gain(0); this.send = gain(0.5);
+    this.pan = ctx.createStereoPanner ? ctx.createStereoPanner() : gain(1);
     this.o1.connect(this.filter); this.o2.connect(this.filter);
-    this.filter.connect(this.gain); this.gain.connect(this.pan); this.pan.connect(master);
-    this.o1.start(); this.o2.start();
+    this.sub.connect(this.subG); this.subG.connect(this.filter);
+    this.shim.connect(this.shimG); this.shimG.connect(this.amp);
+    this.lfo.connect(this.vib); this.vib.connect(this.o1.detune); this.vib.connect(this.o2.detune); this.vib.connect(this.shim.detune);
+    this.filter.connect(this.amp); this.amp.connect(this.pan);
+    this.pan.connect(master); this.pan.connect(this.send);
+    this.send.connect(delayIn); this.send.connect(reverbIn);
+    for (const o of [this.o1, this.o2, this.sub, this.shim, this.lfo]) o.start();
     this.applySound();
   }
-  applySound() {
-    const s = SOUNDS[soundIdx];
-    this.o1.type = this.o2.type = s.type;
-    this.filter.frequency.value = s.cutoff;
+  applySound() { const s = SOUNDS[soundIdx]; this.o1.type = s.t1; this.o2.type = s.t2; }
+  hz(hz, glide) {
+    const t = ctx.currentTime, set = (p, v) => glide ? p.setTargetAtTime(v, t, glide) : p.setValueAtTime(v, t);
+    set(this.o1.frequency, hz); set(this.o2.frequency, hz); set(this.sub.frequency, hz / 2); set(this.shim.frequency, hz * 2);
   }
-  freq(hz, glide = 0.006) {
+  on(midi, level = 0.2) {
+    const s = SOUNDS[soundIdx], t = ctx.currentTime;
+    this.hz(midiHz(midi + s.octave), 0);
+    this.amp.gain.cancelScheduledValues(t); this.amp.gain.setTargetAtTime(level, t, s.attack);
+  }
+  move(midi) { const s = SOUNDS[soundIdx]; this.hz(midiHz(midi + s.octave), s.glide); }
+  off() {
     const t = ctx.currentTime;
-    this.o1.frequency.setTargetAtTime(hz, t, glide);
-    this.o2.frequency.setTargetAtTime(hz, t, glide);
+    this.amp.gain.cancelScheduledValues(t); this.amp.gain.setTargetAtTime(0, t, SOUNDS[soundIdx].release / 3);
   }
-  on(hz, level = 0.22) {
-    const t = ctx.currentTime;
-    this.o1.frequency.setValueAtTime(hz, t); this.o2.frequency.setValueAtTime(hz, t);
-    this.gain.gain.cancelScheduledValues(t);
-    this.gain.gain.setTargetAtTime(level, t, 0.008);
+  // continuous controls, all 0..1 (pan is -1..1)
+  shape({ bright, space, shimmer, pan }) {
+    const t = ctx.currentTime, k = 0.04;
+    this.filter.frequency.setTargetAtTime(250 * Math.pow(2, bright * 5), t, k);
+    this.send.gain.setTargetAtTime(0.15 + space * 0.85, t, k);
+    this.shimG.gain.setTargetAtTime(shimmer * 0.5, t, k);
+    this.vib.gain.setTargetAtTime(shimmer * 22, t, k);
+    if (this.pan.pan) this.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), t, k);
   }
-  off(release = 0.09) {
-    const t = ctx.currentTime;
-    this.gain.gain.cancelScheduledValues(t);
-    this.gain.gain.setTargetAtTime(0, t, release);
-  }
-  setPan(x) { if (this.pan.pan) this.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, x)), ctx.currentTime, 0.03); }
 }
 
 // one voice per hand + one for screen taps
-const hands = {
-  Left: { voice: null, down: false, idx: null, octave: -12, seen: 0, x: 0, y: 0 },
-  Right: { voice: null, down: false, idx: null, octave: 0, seen: 0, x: 0, y: 0 },
-};
+const mkHand = octave => ({ voice: null, down: false, idx: null, octave, seen: 0, vis: 0, x: 0, y: 0, pts: null,
+  size: 0.1, dims: { bright: 0.5, space: 0.5, shimmer: 0, pan: 0 } });
+const hands = { Right: mkHand(0), Left: mkHand(-12) };
+const HAND_KEYS = ['Right', 'Left'];
 let tapVoice;
+const tap = { down: false, idx: null };
 
-// ---------- visuals ----------
-let W = 0, H = 0, DPR = 1;
+// ---------- WebGL orb ----------
+// 26 segments per hand: the 21 skeleton bones plus a few across the palm so it reads as a solid shape.
+const SEGS = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],
+              [13,17],[17,18],[18,19],[19,20],[0,17],[0,9],[0,13],[1,5],[2,5],[1,9]];
+const NSEG = SEGS.length;
+const gl = glc.getContext('webgl2', { antialias: false, alpha: false });
+const FRAG = `#version 300 es
+precision highp float;
+uniform vec2 uRes; uniform float uTime, uLevel;
+uniform vec4 uSeg[${NSEG * 2}];
+uniform vec3 uHand[2];          // palm size, visibility, protrusion
+uniform vec3 uColA, uColB;
+uniform vec4 uRip[4];           // x, y, age, amplitude
+out vec4 o;
+float sdSeg(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a, ba = b - a;
+  return length(pa - ba * clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0., 1.));
+}
+// soft height field of one hand: smooth union of fat capsules along the bones
+float handH(vec2 p, int k) {
+  vec3 hd = uHand[k];
+  if (hd.y < 0.01) return 0.;
+  float acc = 0.;
+  for (int i = 0; i < ${NSEG}; i++) { vec4 s = uSeg[k * ${NSEG} + i]; acc += exp(-22. * sdSeg(p, s.xy, s.zw) / hd.x); }
+  float d = -log(max(acc, 1e-9)) / 22.;
+  return (1. - smoothstep(0.0, 0.25, d)) * hd.y;
+}
+void main() {
+  float m = min(uRes.x, uRes.y);
+  vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / m;
+  float h0 = handH(p, 0), h1 = handH(p, 1);
+  float mask = max(h0, h1);
+  float hgt = h0 * uHand[0].z + h1 * uHand[1].z;
+  for (int i = 0; i < 4; i++) {
+    vec4 r = uRip[i];
+    float d = length(p - r.xy) - r.z * 0.55;
+    hgt += sin(d * 38.) * exp(-r.z * 2.2) * smoothstep(0.22, 0., abs(d)) * r.w * 0.22;
+  }
+  // fake 3D: light the height field as if the hand pushes the colour out towards the viewer
+  vec2 gr = vec2(dFdx(hgt), dFdy(hgt)) * m;
+  vec3 n = normalize(vec3(-gr * 0.16, 1.));
+  vec3 L = normalize(vec3(-0.5, 0.65, 0.6));
+  float diff = dot(n, L) - L.z;
+  float spec = pow(max(dot(reflect(-L, n), vec3(0., 0., 1.)), 0.), 22.) * step(0.001, length(gr));
+
+  // the orb: saturated ring, lighter core, soft edge; two colours swirl through it
+  float r = length(p);
+  float swirl = 0.5 + 0.5 * sin(p.x * 3.2 + uTime * 0.31 + 1.6 * sin(p.y * 3.7 - uTime * 0.23) + atan(p.y, p.x));
+  vec3 base = mix(uColA, uColB, smoothstep(0.15, 0.85, swirl));
+  float R = 0.43 + 0.07 * uLevel + 0.008 * sin(uTime * 0.8 + atan(p.y, p.x) * 3.);
+  float a = smoothstep(R * 1.22, R * 0.6, r);
+  base = mix(mix(base, vec3(1.), 0.42), base, smoothstep(0., R * 0.75, r));
+  a = max(a, mask * 0.88);
+
+  vec3 col = base * max(1. + diff * 1.3, 0.62) + spec * 0.4;
+  col = mix(col, col * 1.08 + 0.05, mask);          // raised areas catch a bit more light
+  o = vec4(mix(vec3(1.), col, a), 1.);
+}`;
+let prog, U = {};
+function initGL() {
+  if (!gl) return;
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+  prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, `#version 300 es
+    in vec2 a; void main(){ gl_Position = vec4(a, 0., 1.); }`));
+  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FRAG));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  gl.useProgram(prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'a');
+  gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  for (const n of ['uRes', 'uTime', 'uLevel', 'uSeg', 'uHand', 'uColA', 'uColB', 'uRip']) U[n] = gl.getUniformLocation(prog, n);
+}
+
+let W = 0, H = 0, DPR = 1, GLS = 1;
 function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, 2);
+  GLS = Math.min(DPR, 1.5);   // the orb is soft, so it doesn't need full resolution
   W = innerWidth; H = innerHeight;
-  canvas.width = W * DPR; canvas.height = H * DPR;
-  g.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ui.width = W * DPR; ui.height = H * DPR; g.setTransform(DPR, 0, 0, DPR, 0, 0);
+  glc.width = Math.round(W * GLS); glc.height = Math.round(H * GLS);
+  gl?.viewport(0, 0, glc.width, glc.height);
 }
-addEventListener('resize', resize); resize();
+addEventListener('resize', resize);
 
-const particles = [], ripples = [];
-function burst(x, y, hue) {
-  ripples.push({ x, y, r: 10, a: 1, hue });
-  for (let i = 0; i < 14; i++) {
-    const a = Math.random() * 6.283, v = 1 + Math.random() * 4;
-    particles.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1, hue });
-  }
+function hsl(h, s, l) { // -> [r,g,b] 0..1
+  const f = n => { const k = (n + h / 30) % 12, a = s * Math.min(l, 1 - l); return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+  return [f(0), f(8), f(4)];
 }
-const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
-               [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
-let lastHands = []; // [{pts:[{x,y}], key, pinch}] in screen px
+const colA = [0.19, 0.38, 1], colB = [0.5, 0.3, 1];
+const segBuf = new Float32Array(NSEG * 2 * 4), handBuf = new Float32Array(6), ripBuf = new Float32Array(16);
+const ripples = []; // {x, y, t0, amp} in shader coords
+let level = 0;
+const toGL = (x, y) => { const m = Math.min(W, H); return [(x - W / 2) / m, -(y - H / 2) / m]; };
+function ripple(x, y, amp = 1) {
+  const [gx, gy] = toGL(x, y);
+  ripples.push({ x: gx, y: gy, t0: performance.now(), amp });
+  if (ripples.length > 4) ripples.shift();
+}
 
-function draw() {
-  g.fillStyle = '#07070c'; g.fillRect(0, 0, W, H);
-  // mirrored camera, "cover" fit, dimmed
-  const vw = video.videoWidth, vh = video.videoHeight;
-  if (showCam && vw) {
-    const s = Math.max(W / vw, H / vh), dw = vw * s, dh = vh * s;
-    g.save(); g.globalAlpha = 0.45;
-    g.translate(W, 0); g.scale(-1, 1);
-    g.drawImage(video, (W - dw) / 2, (H - dh) / 2, dw, dh);
-    g.restore();
-  }
-  // note bands
-  const bandH = (BOTTOM - TOP) * H / notes.length;
-  g.font = '11px ui-monospace, Menlo, monospace'; g.textBaseline = 'middle';
-  for (let i = 0; i < notes.length; i++) {
-    const y = BOTTOM * H - (i + 1) * bandH;
-    const active = Object.values(hands).some(h => h.down && h.idx === i) || (tap.down && tap.idx === i);
-    g.fillStyle = `hsla(${noteHue(notes[i])},90%,60%,${active ? 0.32 : 0.05})`;
-    g.fillRect(0, y + 1, W, bandH - 2);
-    g.fillStyle = `hsla(${noteHue(notes[i])},90%,75%,${active ? 1 : 0.5})`;
-    g.fillText(noteName(notes[i]), W - 30, y + bandH / 2);
-  }
-  // waveform
+function frame(now) {
+  const t = now / 1000, m = Math.min(W, H);
+  // audio level -> orb size
   if (analyser) {
     analyser.getByteTimeDomainData(wave);
-    g.beginPath();
-    for (let i = 0; i < wave.length; i += 4) {
-      const x = i / wave.length * W, y = H * 0.905 + (wave[i] - 128) / 128 * H * 0.04;
-      i ? g.lineTo(x, y) : g.moveTo(x, y);
-    }
-    g.strokeStyle = 'rgba(255,255,255,.7)'; g.lineWidth = 1.5; g.stroke();
+    let s = 0; for (let i = 0; i < wave.length; i++) { const v = (wave[i] - 128) / 128; s += v * v; }
+    level = lerp(level, clamp01(Math.sqrt(s / wave.length) * 4), 0.2);
   }
-  // hands
-  g.lineCap = 'round';
-  for (const h of lastHands) {
-    const st = hands[h.key], hue = st.down ? noteHue(notes[st.idx]) : 0;
-    const col = st.down ? `hsl(${hue},95%,65%)` : 'rgba(255,255,255,.8)';
-    g.shadowColor = col; g.shadowBlur = st.down ? 18 : 6;
-    g.strokeStyle = col; g.lineWidth = st.down ? 4 : 2.5;
-    g.beginPath();
-    for (const [a, b] of BONES) { g.moveTo(h.pts[a].x, h.pts[a].y); g.lineTo(h.pts[b].x, h.pts[b].y); }
-    g.stroke();
-    g.fillStyle = col;
-    for (const i of [4, 8]) { g.beginPath(); g.arc(h.pts[i].x, h.pts[i].y, 6, 0, 6.283); g.fill(); }
-    g.shadowBlur = 0;
+  // colours: each hand tints one of the two orb colours with its current note; idle colours drift slowly
+  const tgt = [hsl((225 + t * 4) % 360, 0.95, 0.56), hsl((285 + t * 4) % 360, 0.9, 0.6)];
+  HAND_KEYS.forEach((k, i) => { const st = hands[k]; if (st.down) tgt[i] = hsl(noteHue(notes[st.idx]), 0.95, 0.56); });
+  if (tap.down) tgt[0] = hsl(noteHue(notes[tap.idx]), 0.95, 0.56);
+  for (let i = 0; i < 3; i++) { colA[i] = lerp(colA[i], tgt[0][i], 0.08); colB[i] = lerp(colB[i], tgt[1][i], 0.08); }
+
+  HAND_KEYS.forEach((k, hi) => {
+    const st = hands[k];
+    st.vis = lerp(st.vis, now - st.seen < 150 ? 1 : 0, 0.15);
+    if (st.pts) SEGS.forEach(([a, b], i) => {
+      const o = (hi * NSEG + i) * 4, pa = toGL(st.pts[a].x, st.pts[a].y), pb = toGL(st.pts[b].x, st.pts[b].y);
+      segBuf[o] = pa[0]; segBuf[o + 1] = pa[1]; segBuf[o + 2] = pb[0]; segBuf[o + 3] = pb[1];
+    });
+    handBuf[hi * 3] = Math.max(st.size / m, 0.02);
+    handBuf[hi * 3 + 1] = st.pts ? st.vis : 0;
+    handBuf[hi * 3 + 2] = 0.55 + (1 - st.dims.space) * 0.9 + (st.down ? 0.35 : 0); // closer / pinching = pushes out further
+  });
+  ripBuf.fill(0);
+  ripples.forEach((r, i) => ripBuf.set([r.x, r.y, (now - r.t0) / 1000, r.amp], i * 4));
+
+  if (prog) {
+    gl.uniform2f(U.uRes, glc.width, glc.height); gl.uniform1f(U.uTime, t); gl.uniform1f(U.uLevel, level);
+    gl.uniform4fv(U.uSeg, segBuf); gl.uniform3fv(U.uHand, handBuf); gl.uniform4fv(U.uRip, ripBuf);
+    gl.uniform3fv(U.uColA, colA); gl.uniform3fv(U.uColB, colB);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  drawUI();
+  requestAnimationFrame(frame);
+}
+
+function drawUI() {
+  g.clearRect(0, 0, W, H);
+  g.textBaseline = 'middle';
+  HAND_KEYS.forEach((k, hi) => {
+    const st = hands[k];
     if (st.down) {
-      g.font = '700 30px system-ui, sans-serif'; g.fillStyle = '#fff';
-      g.fillText(noteName(notes[st.idx] + st.octave), st.x + 22, st.y - 22);
-      if (Math.random() < 0.6) particles.push({ x: st.x, y: st.y, vx: (Math.random() - .5) * 2, vy: -1 - Math.random() * 2, life: 1, hue });
+      g.font = '600 22px system-ui, sans-serif'; g.fillStyle = 'rgba(255,255,255,.95)';
+      g.shadowColor = 'rgba(0,0,40,.35)'; g.shadowBlur = 8;
+      g.fillText(noteName(notes[st.idx] + st.octave + SOUNDS[soundIdx].octave), st.x + 20, st.y - 24);
+      g.shadowBlur = 0;
     }
-  }
-  // particles + ripples
-  g.globalCompositeOperation = 'lighter';
-  for (let i = particles.length - 1; i >= 0; i--) {
-    const p = particles[i]; p.x += p.vx; p.y += p.vy; p.life -= 0.025;
-    if (p.life <= 0) { particles.splice(i, 1); continue; }
-    g.fillStyle = `hsla(${p.hue},95%,65%,${p.life})`;
-    g.beginPath(); g.arc(p.x, p.y, 3 * p.life + 1, 0, 6.283); g.fill();
-  }
-  for (let i = ripples.length - 1; i >= 0; i--) {
-    const r = ripples[i]; r.r += 5; r.a -= 0.03;
-    if (r.a <= 0) { ripples.splice(i, 1); continue; }
-    g.strokeStyle = `hsla(${r.hue},95%,65%,${r.a})`; g.lineWidth = 3;
-    g.beginPath(); g.arc(r.x, r.y, r.r, 0, 6.283); g.stroke();
-  }
-  g.globalCompositeOperation = 'source-over';
-  requestAnimationFrame(draw);
+    if (!showStats || st.vis < 0.5) return;
+    // per-hand control meters
+    const rows = [['pitch', 1 - clamp01((st.y / H - TOP) / (BOTTOM - TOP))], ['bright', st.dims.bright],
+                  ['space', st.dims.space], ['shimmer', st.dims.shimmer], ['pan', (st.dims.pan + 1) / 2]];
+    const x0 = hi === 0 ? W - 118 : 10, y0 = H - 150;
+    g.font = '10px ui-monospace, Menlo, monospace';
+    g.fillStyle = 'rgba(255,255,255,.6)'; g.fillRect(x0 - 4, y0 - 20, 112, 96);
+    g.fillStyle = '#334'; g.fillText(k + ' hand', x0, y0 - 10);
+    rows.forEach(([name, v], i) => {
+      const y = y0 + 6 + i * 14;
+      g.fillStyle = '#556'; g.fillText(name, x0, y);
+      g.fillStyle = 'rgba(40,40,80,.15)'; g.fillRect(x0 + 48, y - 3, 56, 6);
+      g.fillStyle = '#3060ff'; g.fillRect(x0 + 48, y - 3, 56 * clamp01(v), 6);
+    });
+  });
 }
 
 // ---------- tracking -> sound ----------
@@ -238,38 +346,45 @@ function processResults(res) {
   const now = performance.now();
   const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
   const s = Math.max(W / vw, H / vh), dw = vw * s, dh = vh * s, dx = (W - dw) / 2, dy = (H - dh) / 2;
-  lastHands = [];
+  const used = new Set();
   const lms = res.landmarks || [];
-  for (let i = 0; i < lms.length; i++) {
+  for (let i = 0; i < lms.length && i < 2; i++) {
     // The image is mirrored for display, so MediaPipe's "Left" is the user's right hand.
-    const label = res.handedness?.[i]?.[0]?.categoryName === 'Left' ? 'Right' : 'Left';
-    const key = lastHands.some(h => h.key === label) ? (label === 'Left' ? 'Right' : 'Left') : label;
+    let key = res.handedness?.[i]?.[0]?.categoryName === 'Left' ? 'Right' : 'Left';
+    if (used.has(key)) key = key === 'Left' ? 'Right' : 'Left';
+    used.add(key);
     const pts = lms[i].map(p => ({ x: dx + (1 - p.x) * dw, y: dy + p.y * dh }));
     const st = hands[key];
-    const pinch = dist(pts[4], pts[8]) / (dist(pts[0], pts[9]) || 1);
+    const palm = dist(pts[0], pts[9]) || 1;
+    const pinch = dist(pts[4], pts[8]) / palm;
+    st.pts = pts; st.size = palm; st.seen = now;
     st.x = (pts[4].x + pts[8].x) / 2; st.y = (pts[4].y + pts[8].y) / 2;
-    st.seen = now;
-    lastHands.push({ key, pts, pinch });
+
+    // continuous dimensions
+    const open = (dist(pts[12], pts[0]) + dist(pts[16], pts[0]) + dist(pts[20], pts[0])) / 3 / palm; // ~1 fist, ~1.9 open
+    const tilt = Math.abs(Math.atan2(pts[9].x - pts[0].x, pts[0].y - pts[9].y));                    // 0 = upright
+    const near = clamp01((palm / Math.min(W, H) - 0.08) / 0.25);
+    const d = st.dims, k = 0.35;
+    d.bright = lerp(d.bright, clamp01((open - 1.0) / 0.8), k);
+    d.space = lerp(d.space, 1 - near, k);
+    d.shimmer = lerp(d.shimmer, clamp01((tilt - 0.25) / 0.9), k);
+    d.pan = (st.x / W) * 2 - 1;
     if (!st.voice) continue;
-    st.voice.setPan((st.x / W) * 2 - 1);
+    st.voice.shape(d);
+
     if (!st.down && pinch < PINCH_ON) {
       st.down = true;
       st.idx = noteIndexAt(st.y / H, null);
-      st.voice.on(midiHz(notes[st.idx] + st.octave));
-      burst(st.x, st.y, noteHue(notes[st.idx]));
+      st.voice.on(notes[st.idx] + st.octave);
+      ripple(st.x, st.y);
     } else if (st.down && pinch > PINCH_OFF) {
       st.down = false; st.voice.off();
     } else if (st.down) {
       const idx = noteIndexAt(st.y / H, st.idx);
-      if (idx !== st.idx) {
-        st.idx = idx;
-        st.voice.freq(midiHz(notes[idx] + st.octave));
-        burst(st.x, st.y, noteHue(notes[idx]));
-      }
+      if (idx !== st.idx) { st.idx = idx; st.voice.move(notes[idx] + st.octave); ripple(st.x, st.y, 0.6); }
     }
   }
-  // release voices whose hand disappeared
-  for (const st of Object.values(hands)) {
+  for (const st of Object.values(hands)) { // release voices whose hand disappeared
     if (st.down && now - st.seen > 150) { st.down = false; st.voice?.off(); }
   }
 }
@@ -283,19 +398,17 @@ function updateHud() {
   const out = ctx?.outputLatency != null ? ctx.outputLatency * 1000 : null;
   const audio = out != null ? Math.max(out, base) : base;
   const frameMs = stat.fps ? 1000 / stat.fps : 0;
-  // capture->processed is measured when the browser reports captureTime; otherwise assume
-  // inference time plus half a frame of waiting.
   const pipeline = stat.age != null ? stat.age : stat.infer + frameMs / 2;
   hud.textContent =
-    `camera      ${video.videoWidth}x${video.videoHeight} @ ${stat.fps.toFixed(0)} fps\n` +
-    `inference   ${stat.infer.toFixed(1)} ms (${stat.delegate})\n` +
-    `frame age   ${stat.age != null ? stat.age.toFixed(0) + ' ms (capture→result)' : 'n/a in this browser'}\n` +
-    `audio out   ${audio.toFixed(0)} ms${out == null ? ' (buffer only)' : ''}\n` +
-    `≈ total     ${(pipeline + audio).toFixed(0)} ms${stat.age == null ? ' + camera sensor (~30–80)' : ''}`;
+    `camera     ${video.videoWidth}x${video.videoHeight} @ ${stat.fps.toFixed(0)} fps\n` +
+    `inference  ${stat.infer.toFixed(1)} ms (${stat.delegate})\n` +
+    `frame age  ${stat.age != null ? stat.age.toFixed(0) + ' ms' : 'n/a'}\n` +
+    `audio out  ${audio.toFixed(0)} ms${out == null ? ' (buffer only)' : ''}\n` +
+    `≈ total    ${(pipeline + audio).toFixed(0)} ms${stat.age == null ? ' + camera' : ''}`;
 }
 setInterval(updateHud, 250);
 
-// ---------- main loop ----------
+// ---------- camera loop ----------
 let landmarker;
 function onFrame(now, meta) {
   if (video.readyState >= 2 && landmarker) {
@@ -331,9 +444,11 @@ async function start() {
   const msg = $('msg'), go = $('go');
   go.disabled = true;
   try {
-    // Audio must be created inside the tap for iOS.
-    initAudio(); await ctx.resume();
-    hands.Left.voice = new Voice(); hands.Right.voice = new Voice(); tapVoice = new Voice();
+    if (!ctx) { // audio must be created inside the tap for iOS
+      initAudio(); await ctx.resume();
+      hands.Left.voice = new Voice(); hands.Right.voice = new Voice(); tapVoice = new Voice();
+      tapVoice.shape({ bright: 0.7, space: 0.6, shimmer: 0.1, pan: 0 });
+    }
     msg.textContent = 'Requesting camera…';
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera needs HTTPS (or localhost).');
     const stream = await navigator.mediaDevices.getUserMedia({
@@ -343,7 +458,7 @@ async function start() {
     video.srcObject = stream; await video.play();
     msg.textContent = 'Loading hand model (~8 MB)…';
     await createLandmarker();
-    $('start').style.display = 'none';
+    $('start').classList.add('hidden');
     schedule();
   } catch (e) {
     console.error(e);
@@ -358,6 +473,7 @@ $('soundBtn').onclick = () => {
   soundIdx = (soundIdx + 1) % SOUNDS.length;
   $('soundBtn').textContent = 'Sound: ' + SOUNDS[soundIdx].name;
   for (const v of [hands.Left.voice, hands.Right.voice, tapVoice]) v?.applySound();
+  for (const st of Object.values(hands)) if (st.down) st.voice.move(notes[st.idx] + st.octave);
 };
 $('scaleBtn').onclick = () => {
   scaleIdx = (scaleIdx + 1) % SCALES.length;
@@ -365,26 +481,30 @@ $('scaleBtn').onclick = () => {
   buildNotes();
   for (const st of Object.values(hands)) { if (st.down) { st.down = false; st.voice.off(); } }
 };
-$('camBtn').onclick = () => { showCam = !showCam; $('camBtn').textContent = 'Camera: ' + (showCam ? 'on' : 'off'); };
+$('statsBtn').onclick = () => {
+  showStats = !showStats;
+  $('statsBtn').textContent = 'Stats: ' + (showStats ? 'on' : 'off');
+  hud.classList.toggle('hidden', !showStats);
+};
 
 // tap the screen = play directly (touch-latency baseline)
-const tap = { down: false, idx: null };
-canvas.addEventListener('pointerdown', e => {
+ui.addEventListener('pointerdown', e => {
   if (!tapVoice) return;
   tap.down = true; tap.idx = noteIndexAt(e.clientY / H, null);
-  tapVoice.setPan((e.clientX / W) * 2 - 1);
-  tapVoice.on(midiHz(notes[tap.idx]));
-  burst(e.clientX, e.clientY, noteHue(notes[tap.idx]));
+  tapVoice.on(notes[tap.idx]);
+  ripple(e.clientX, e.clientY);
 });
-canvas.addEventListener('pointermove', e => {
+ui.addEventListener('pointermove', e => {
   if (!tap.down) return;
   const idx = noteIndexAt(e.clientY / H, tap.idx);
-  if (idx !== tap.idx) { tap.idx = idx; tapVoice.freq(midiHz(notes[idx])); burst(e.clientX, e.clientY, noteHue(notes[idx])); }
+  if (idx !== tap.idx) { tap.idx = idx; tapVoice.move(notes[idx]); ripple(e.clientX, e.clientY, 0.6); }
 });
 for (const ev of ['pointerup', 'pointercancel', 'pointerleave'])
-  canvas.addEventListener(ev, () => { if (tap.down) { tap.down = false; tapVoice.off(); } });
+  ui.addEventListener(ev, () => { if (tap.down) { tap.down = false; tapVoice.off(); } });
 
-requestAnimationFrame(draw);
+try { initGL(); } catch (e) { console.error(e); $('msg').textContent = 'Graphics error: ' + e.message; }
+resize();
+requestAnimationFrame(frame);
 </script>
 </body>
 </html>
