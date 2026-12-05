@@ -17,7 +17,7 @@ const S = {
 
 export const PROFILES = [
   {
-    id: 'takemitsu', name: 'Takemitsu', kind: 'orchestra',
+    id: 'takemitsu', look: 'ink', name: 'Takemitsu', kind: 'orchestra',
     blurb: 'Rain, gardens, silence. Quartal clusters, muted colours, nothing hurried.',
     scales: [{ name: 'Octatonic', steps: S.octatonic }, { name: 'Whole tone', steps: S.wholeTone }, { name: 'In (Japanese)', steps: S.inScale }],
     base: 50, octaves: 3, root: 2,
@@ -28,7 +28,7 @@ export const PROFILES = [
     visual: { hues: [200, 150], sat: 0.35, light: 0.6, speed: 0.15, stroke: 0.9, grain: 0.6, bg: [0.06, 0.07, 0.09] },
   },
   {
-    id: 'dvorak', name: 'Dvořák', kind: 'orchestra',
+    id: 'dvorak', look: 'oil', name: 'Dvořák', kind: 'orchestra',
     blurb: 'Bohemian warmth. Triads in thirds and sixths, horns and cellos underneath.',
     scales: [{ name: 'Pentatonic', steps: S.pentatonic }, { name: 'Major', steps: S.major }, { name: 'Minor', steps: S.minor }],
     base: 48, octaves: 3, root: 0,
@@ -39,7 +39,7 @@ export const PROFILES = [
     visual: { hues: [28, 350], sat: 0.8, light: 0.55, speed: 0.6, stroke: 0.5, grain: 0.3, bg: [0.10, 0.06, 0.05] },
   },
   {
-    id: 'part', name: 'Pärt', kind: 'orchestra',
+    id: 'part', look: 'veil', name: 'Pärt', kind: 'orchestra',
     blurb: 'Tintinnabuli: every melody note is shadowed by a bell tone from the tonic triad.',
     scales: [{ name: 'Aeolian', steps: S.minor }, { name: 'Dorian', steps: S.dorian }],
     base: 45, octaves: 3, root: 9,
@@ -50,7 +50,7 @@ export const PROFILES = [
     visual: { hues: [210, 40], sat: 0.12, light: 0.8, speed: 0.08, stroke: 0.2, grain: 0.15, bg: [0.93, 0.93, 0.95] },
   },
   {
-    id: 'debussy', name: 'Debussy', kind: 'orchestra',
+    id: 'debussy', look: 'watercolor', name: 'Debussy', kind: 'orchestra',
     blurb: 'Parallel ninths, whole-tone haze, harp and flute.',
     scales: [{ name: 'Whole tone', steps: S.wholeTone }, { name: 'Lydian', steps: S.lydian }, { name: 'Pentatonic', steps: S.pentatonic }],
     base: 52, octaves: 3, root: 4,
@@ -61,7 +61,7 @@ export const PROFILES = [
     visual: { hues: [185, 280], sat: 0.5, light: 0.62, speed: 0.3, stroke: 0.75, grain: 0.4, bg: [0.05, 0.08, 0.11] },
   },
   {
-    id: 'stravinsky', name: 'Stravinsky', kind: 'orchestra',
+    id: 'stravinsky', look: 'scratch', name: 'Stravinsky', kind: 'orchestra',
     blurb: 'Rite-era bite: polychords, bassoon on top, timpani when you punch.',
     scales: [{ name: 'Octatonic', steps: S.octatonic }, { name: 'Phrygian', steps: S.phrygian }, { name: 'Harmonic minor', steps: S.harmonicMinor }],
     base: 45, octaves: 3, root: 9,
@@ -72,7 +72,7 @@ export const PROFILES = [
     visual: { hues: [10, 50], sat: 0.95, light: 0.5, speed: 1.2, stroke: 0.35, grain: 0.7, bg: [0.08, 0.03, 0.02] },
   },
   {
-    id: 'techno', name: 'Techno', kind: 'techno',
+    id: 'techno', look: 'strobe', name: 'Techno', kind: 'techno',
     blurb: 'DJ hands. Height rides the filter, waving builds a riser, a fist drops it, beats set the tempo.',
     scales: [{ name: 'Minor', steps: S.minor }, { name: 'Phrygian', steps: S.phrygian }],
     base: 33, octaves: 2, root: 9, bpm: 128,
@@ -83,7 +83,7 @@ export const PROFILES = [
     visual: { hues: [300, 180], sat: 1, light: 0.55, speed: 2.0, stroke: 0.1, grain: 0.8, bg: [0.0, 0.0, 0.02] },
   },
   {
-    id: 'custom', name: 'Custom', kind: 'orchestra',
+    id: 'custom', look: 'shadow', name: 'Custom', kind: 'orchestra',
     blurb: 'Yours. Edit this entry in profiles.js (or pass ?profile=<json>).',
     scales: [{ name: 'Major', steps: S.major }, { name: 'Chromatic', steps: S.chromatic }],
     base: 48, octaves: 3, root: 0,

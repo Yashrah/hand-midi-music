@@ -11,7 +11,7 @@
   video { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
   #hud { position: fixed; top: max(8px, env(safe-area-inset-top)); left: 10px; font: 10.5px/1.45 ui-monospace, Menlo, monospace;
     background: rgba(255,255,255,.6); color: #334; padding: 6px 9px; border-radius: 8px; white-space: pre; pointer-events: none; }
-  #bar { position: fixed; bottom: max(12px, env(safe-area-inset-bottom)); left: 0; right: 0; display: flex; gap: 8px; justify-content: center; }
+  #bar { position: fixed; bottom: max(12px, env(safe-area-inset-bottom)); left: 0; right: 0; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
   button { font: 600 13px system-ui, sans-serif; color: #223; background: rgba(255,255,255,.55); border: 1px solid rgba(40,40,80,.18);
     padding: 9px 13px; border-radius: 999px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
   #start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -42,6 +42,7 @@
   <button id="scaleBtn">Scale: Pentatonic</button>
   <button id="statsBtn">Stats: on</button>
   <button id="profBtn">Mode: Synth</button>
+  <button id="lookBtn">Look: Orb</button>
   <button id="outBtn">Out: Synth</button>
   <select id="midiOut" class="hidden" disabled><option>(no MIDI access)</option></select>
 </div>
@@ -65,6 +66,8 @@ import { PROFILES } from './profiles.js';
 import { sampler, initSampler, loadingCount } from './sampler.js';
 import { HandPlayer } from './orchestra.js';
 import { TechnoEngine, TechnoPlayer } from './techno.js';
+import { LOOKS, SEATS, seatHue, createPainter } from './visuals.js';
+import { demoResult } from './demo.js';
 const MP_VER = '0.10.14';
 const MP_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}`;
 const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
@@ -102,6 +105,9 @@ const ALL_PROFILES = [SYNTH_PROFILE, ...PROFILES];
 let profIdx = Math.max(0, ALL_PROFILES.findIndex(p => p.id === (Q.get('profile') || '').toLowerCase()));
 let profile = ALL_PROFILES[profIdx];
 let techno = null;
+const DEMO = Q.get('demo') === '1'; // synthetic hands instead of a camera
+let lookIdx = 0, lookPinned = Q.get('look') != null; // a look chosen by hand (or URL) survives mode changes until Mode is pressed
+if (lookPinned) lookIdx = Math.max(0, LOOKS.findIndex(l => l.id === Q.get('look').toLowerCase()));
 const TOP = 0.12, BOTTOM = 0.88; // playable vertical region (fraction of screen)
 const PINCH_ON = 0.30, PINCH_OFF = 0.45; // thumb–index distance / palm size
 
@@ -301,7 +307,9 @@ function initGL() {
   const loc = gl.getAttribLocation(prog, 'a');
   gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
   for (const n of ['uRes', 'uTime', 'uLevel', 'uSeg', 'uHand', 'uColA', 'uColB', 'uRip']) U[n] = gl.getUniformLocation(prog, n);
+  try { painter = createPainter(gl, NSEG); } catch (e) { console.error('painter', e); }
 }
+let painter = null;
 
 let W = 0, H = 0, DPR = 1, GLS = 1;
 function resize() {
@@ -322,6 +330,21 @@ function hsl(h, s, l) { // -> [r,g,b] 0..1
 const colA = [0.19, 0.38, 1], colB = [0.5, 0.3, 1];
 const segBuf = new Float32Array(NSEG * 2 * 4), handBuf = new Float32Array(6), ripBuf = new Float32Array(16);
 const ripples = []; // {x, y, t0, amp} in shader coords
+// paint-engine inputs
+const velBuf = new Float32Array(4), ctrBuf = new Float32Array(4), colBuf = new Float32Array(6), energyBuf = new Float32Array(6);
+const seatBuf = new Float32Array(64), seatColBuf = new Float32Array(48), seatAct = {};
+const SEAT_KEYS = Object.keys(SEATS);
+let lastFrame = 0, pulse = 0;
+function updateSeats(dt, L) {
+  const tgt = {};
+  for (const k of HAND_KEYS) for (const a of hands[k].voice?.active?.() || []) tgt[a.inst] = Math.max(tgt[a.inst] || 0, a.level);
+  SEAT_KEYS.forEach((inst, i) => {
+    const v = seatAct[inst] = lerp(seatAct[inst] || 0, tgt[inst] || 0, Math.min(1, dt * (tgt[inst] ? 6 : 1.5)));
+    const [x, y] = SEATS[inst];
+    seatBuf.set([x * 0.9, y * 0.9 - 0.05, v, 0.09 + 0.05 * v], i * 4);
+    seatColBuf.set(L.pig ? L.pig[i % 2] : hsl(seatHue(inst), profile.visual.sat, 0.55), i * 3);
+  });
+}
 let level = 0;
 const toGL = (x, y) => { const m = Math.min(W, H); return [(x - W / 2) / m, -(y - H / 2) / m]; };
 function ripple(x, y, amp = 1) {
@@ -363,7 +386,27 @@ function frame(now) {
   ripBuf.fill(0);
   ripples.forEach((r, i) => ripBuf.set([r.x, r.y, (now - r.t0) / 1000, r.amp], i * 4));
 
-  if (prog) {
+  const dt = Math.min(0.1, (now - lastFrame) / 1000 || 0.016); lastFrame = now;
+  const L = LOOKS[lookIdx];
+  pulse = Math.max(pulse * Math.pow(0.02, dt), techno?.running ? techno.pulse : 0); if (techno) techno.pulse = 0;
+  if (painter && L.id !== 'orb') {
+    HAND_KEYS.forEach((k, hi) => {
+      const st = hands[k], c = st.pts ? toGL((st.pts[0].x + st.pts[9].x) / 2, (st.pts[0].y + st.pts[9].y) / 2) : [0, 0];
+      const fresh = st.pts && now - st.seen < 250 && st.prevCtr;
+      for (let i = 0; i < 2; i++) {
+        const v = fresh ? Math.max(-3, Math.min(3, (c[i] - st.prevCtr[i]) / dt)) : 0;
+        velBuf[hi * 2 + i] = lerp(velBuf[hi * 2 + i], v, 0.4); ctrBuf[hi * 2 + i] = c[i];
+      }
+      st.prevCtr = st.pts ? c : null;
+      energyBuf[hi * 3] = handBuf[hi * 3]; energyBuf[hi * 3 + 1] = handBuf[hi * 3 + 1];
+      energyBuf[hi * 3 + 2] = 0.3 + Math.min(1.5, Math.hypot(velBuf[hi * 2], velBuf[hi * 2 + 1])) + (st.down ? 1 : 0);
+      colBuf.set(L.pig ? L.pig[hi] : (hi ? colB : colA), hi * 3);
+    });
+    updateSeats(dt, L);
+    painter.render({ look: L, t, dt, w: glc.width, h: glc.height, seg: segBuf, hand: energyBuf, vel: velBuf, ctr: ctrBuf,
+      col: colBuf, rip: ripBuf, seat: seatBuf, seatCol: seatColBuf, pulse });
+  } else if (prog) {
+    gl.useProgram(prog); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, glc.width, glc.height);
     gl.uniform2f(U.uRes, glc.width, glc.height); gl.uniform1f(U.uTime, t); gl.uniform1f(U.uLevel, level);
     gl.uniform4fv(U.uSeg, segBuf); gl.uniform3fv(U.uHand, handBuf); gl.uniform4fv(U.uRip, ripBuf);
     gl.uniform3fv(U.uColA, colA); gl.uniform3fv(U.uColB, colB);
@@ -376,11 +419,21 @@ function frame(now) {
 function drawUI() {
   g.clearRect(0, 0, W, H);
   g.textBaseline = 'middle';
+  const L = LOOKS[lookIdx], dark = L.id !== 'orb' && !L.blend, m = Math.min(W, H);
+  if (L.id !== 'orb' && showStats) { // name the orchestra sections that are sounding, where they sit
+    g.font = '11px ui-monospace, Menlo, monospace'; g.textAlign = 'center';
+    SEAT_KEYS.forEach((inst, i) => {
+      const v = seatAct[inst] || 0; if (v < 0.05) return;
+      g.fillStyle = dark ? `rgba(255,255,255,${0.75 * v})` : `rgba(20,20,30,${0.75 * v})`;
+      g.fillText(inst.replace(/_/g, ' ').replace(' 1', 's'), W / 2 + seatBuf[i * 4] * m, H / 2 - seatBuf[i * 4 + 1] * m);
+    });
+    g.textAlign = 'start';
+  }
   HAND_KEYS.forEach((k, hi) => {
     const st = hands[k];
     if (st.down) {
-      g.font = '600 22px system-ui, sans-serif'; g.fillStyle = 'rgba(255,255,255,.95)';
-      g.shadowColor = 'rgba(0,0,40,.35)'; g.shadowBlur = 8;
+      g.font = '600 22px system-ui, sans-serif'; g.fillStyle = L.blend ? 'rgba(20,20,30,.85)' : 'rgba(255,255,255,.95)';
+      g.shadowColor = L.blend ? 'rgba(255,255,255,.5)' : 'rgba(0,0,40,.35)'; g.shadowBlur = 8;
       g.fillText(noteName(notes[st.idx] + st.octave + (profile.kind === 'synth' ? SOUNDS[soundIdx].octave : (st.voice?.octave || 0))), st.x + 20, st.y - 24);
       g.shadowBlur = 0;
     }
@@ -500,7 +553,7 @@ function broadcast(res) {
     fps: Math.round(stat.fps), inf: r(stat.infer), age: stat.age == null ? null : Math.round(stat.age) };
   for (const c of conns) if (c.open) c.send(msg);
 }
-const configMsg = () => ({ t: 'c', s: soundIdx, c: scaleIdx, p: profIdx });
+const configMsg = () => ({ t: 'c', s: soundIdx, c: scaleIdx, p: profIdx, k: lookIdx });
 function sendConfig() { for (const c of conns) if (c.open) c.send(configMsg()); }
 
 function initViewNet() {
@@ -536,7 +589,7 @@ function onHubData(d) {
       landmarks: d.l.map(a => { const pts = []; for (let i = 0; i < a.length; i += 2) pts.push({ x: a[i], y: a[i + 1] }); return pts; }),
       handedness: d.h.map(n => [{ categoryName: n }]),
     }, d.vw, d.vh);
-  } else if (d.t === 'c') { if (d.p != null && d.p !== profIdx) applyProfile(d.p); setSound(d.s); setScale(d.c); }
+  } else if (d.t === 'c') { if (d.p != null && d.p !== profIdx) applyProfile(d.p); if (d.k != null && d.k !== lookIdx) setLook(d.k, true); setSound(d.s); setScale(d.c); }
   else if (d.t === 'q') net.rtt = ema(net.rtt, performance.now() - d.ts, 0.3);
 }
 
@@ -627,7 +680,8 @@ async function start(chosen) {
       tapVoice.shape({ bright: 0.7, space: 0.6, shimmer: 0.1, pan: 0 });
     }
     if (role === 'cam') { $('outBtn').classList.add('hidden'); $('midiOut').classList.add('hidden'); }
-    if (role !== 'view') {
+    if (DEMO && role !== 'view') setInterval(() => { const r = demoResult(performance.now() / 1000, W / H); processResults(r, W, H); if (role === 'cam') broadcast(r); }, 33);
+    else if (role !== 'view') {
       msg.textContent = 'Requesting camera…';
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera needs HTTPS (or localhost).');
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -644,7 +698,7 @@ async function start(chosen) {
       role === 'cam' ? initCamNet() : initViewNet();
     }
     $('start').classList.add('hidden');
-    if (role !== 'view') schedule();
+    if (role !== 'view' && !DEMO) schedule();
     keepAwake();
   } catch (e) {
     console.error(e);
@@ -683,6 +737,7 @@ function applyProfile(i, silent) {
   SCALES = profile.scales; BASE_MIDI = profile.base; OCTAVES = profile.octaves; scaleIdx = 0; buildNotes();
   $('scaleBtn').textContent = 'Scale: ' + SCALES[0].name;
   $('profBtn').textContent = 'Mode: ' + profile.name;
+  if (!lookPinned) setLook(Math.max(0, LOOKS.findIndex(l => l.id === profile.look)));
   if (!ctx) return; // the phone (cam role) has no sound; it only relays the choice
   if (!sampler.ctx) initSampler(ctx, master, reverbIn);
   for (const k of HAND_KEYS) {
@@ -694,12 +749,19 @@ function applyProfile(i, silent) {
   if (profile.kind === 'techno') { techno.bpm = profile.bpm || 128; techno.start(); }
   if (!silent) toast(profile.name, profile.blurb);
 }
+function setLook(i, pin) {
+  lookIdx = ((i % LOOKS.length) + LOOKS.length) % LOOKS.length;
+  if (pin != null) lookPinned = pin;
+  $('lookBtn').textContent = 'Look: ' + LOOKS[lookIdx].name;
+  painter?.clear();
+}
+$('lookBtn').onclick = e => { setLook(lookIdx + 1, true); sendConfig(); e.currentTarget.blur(); };
 let toastTimer;
 function toast(title, body) {
   const el = $('toast'); el.innerHTML = `<b>${title}</b>${body}`; el.classList.remove('hidden'); el.style.opacity = 1;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.style.opacity = 0; setTimeout(() => el.classList.add('hidden'), 700); }, 3500);
 }
-$('profBtn').onclick = e => { applyProfile(profIdx + 1); sendConfig(); e.currentTarget.blur(); };
+$('profBtn').onclick = e => { lookPinned = false; applyProfile(profIdx + 1); sendConfig(); e.currentTarget.blur(); };
 function setOutput(i) {
   outIdx = i % OUTPUTS.length;
   $('outBtn').textContent = 'Out: ' + OUTPUTS[outIdx];
@@ -709,7 +771,13 @@ function setOutput(i) {
 }
 $('outBtn').onclick = e => { setOutput(outIdx + 1); e.currentTarget.blur(); };
 function allOff(reason) { for (const v of allVoices()) v.off(); for (const st of Object.values(hands)) st.down = false; tap.down = false; panic(reason); }
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.repeat) allOff('Esc'); });
+document.addEventListener('keydown', e => {
+  if (e.repeat || e.metaKey || e.ctrlKey) return;
+  if (e.key === 'Escape') allOff('Esc');
+  else if (e.key === 'm') $('profBtn').click();
+  else if (e.key === 'l') $('lookBtn').click();
+  else if (e.key === 'h') { $('bar').classList.toggle('hidden'); if (showStats) $('statsBtn').click(); } // clean screen for the wall
+});
 window.addEventListener('pagehide', () => panic('page closing'));
 document.addEventListener('visibilitychange', () => { if (document.hidden) allOff('tab hidden'); });
 // on the phone these buttons also drive every connected screen
@@ -737,10 +805,11 @@ ui.addEventListener('pointermove', e => {
 for (const ev of ['pointerup', 'pointercancel', 'pointerleave'])
   ui.addEventListener(ev, () => { if (tap.down) { tap.down = false; tapVoice.off(); } });
 
-applyProfile(profIdx, true);
 try { initGL(); } catch (e) { console.error(e); $('msg').textContent = 'Graphics error: ' + e.message; }
 resize();
+applyProfile(profIdx, true); setLook(lookIdx);
 requestAnimationFrame(frame);
+if (DEMO && role) start(role);
 </script>
 </body>
 </html>
