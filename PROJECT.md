@@ -34,6 +34,7 @@ camera ─ MediaPipe hands ─┬─ gestures.js  pinches, fist, wave, beat, spe
 |---|---|
 | `index.html` | shell: camera loop, pitch mapping, HUD, buttons, networking, the original synth and Orb |
 | `gestures.js` | gesture features from 2-D landmarks |
+| `play.js` | **play styles**: pinch, open hand, strike, conduct |
 | `profiles.js` | **modes** as data: scales, harmony rule, instruments per hand, dynamics, default look |
 | `sampler.js` / `orchestra.js` | FluidR3_GM instruments; per-hand player with harmonizer and MIDI mirror |
 | `techno.js` | 16-step drum machine, stabs, drop, tempo from conducting |
@@ -50,6 +51,17 @@ camera ─ MediaPipe hands ─┬─ gestures.js  pinches, fist, wave, beat, spe
 
 Synth (original) · Takemitsu · Dvořák · Pärt · Debussy · Stravinsky · Egyptian (maqam, with quarter-tones) · Techno · Custom.
 Gestures and channel maps are in `README.md`.
+
+## Play styles (`P`)
+
+| Style | How you play | Good for |
+|---|---|---|
+| Pinch | thumb + index pinch holds a note; height is pitch | precise melodies |
+| Open hand | an open hand sings, a fist is silence | long relaxed lines, no finger work |
+| Strike | a downward stroke plays the note at that height; harder is louder; hold still to stop | plucked and percussive sounds, techno stabs |
+| Conduct | the music plays itself, one melody step per beat of the right hand; bigger beats are louder; an open left hand brings in the bass, a fist cuts it off; stop beating and it stops | visitors who don't want to "play notes" |
+
+Any style works with any mode and look.
 
 ## Looks and where they come from
 

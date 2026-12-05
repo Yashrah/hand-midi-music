@@ -13,7 +13,8 @@ const clamp01 = v => Math.max(0, Math.min(1, v));
 export function newGestureState() {
   return {
     pinch: { index: false, middle: false, ring: false, pinky: false },
-    pinchEdge: { index: 0, middle: 0, ring: 0, pinky: 0 },  // +1 just closed, -1 just opened, 0 none (this frame)
+    pinchEdge: { index: 0, middle: 0, ring: 0, pinky: 0 },
+    strength: 0.5,      // how hard the last beat was struck, 0..1  // +1 just closed, -1 just opened, 0 none (this frame)
     fist: false, fistEdge: 0,
     open: 0.5,          // 0 fist .. 1 splayed
     tilt: 0,            // radians from upright
@@ -71,6 +72,7 @@ export function updateGestures(g, pts, key, now) {
     const vy = (c.y - b.y) / Math.max(1, c.t - b.t) * 16.7; // px per frame at 60 fps
     if (vy > 0) g.downPeak = Math.max(g.downPeak, vy);
     if (vy < -palm * 0.01 && g.downPeak > palm * 0.06 && now - g.lastBeat > 220) {
+      g.strength = clamp01((g.downPeak / palm - 0.06) / 0.30);
       g.downPeak = 0;
       g.beat = 1; g.beats.push(now); g.lastBeat = now;
       g.beats = g.beats.filter(t => now - t < 3000);

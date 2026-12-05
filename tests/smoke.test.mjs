@@ -42,7 +42,7 @@ assert(M.midi.output === out, 'hot-plug: IAC re-selected');
 let src = fs.readFileSync(ROOT + 'index.html', 'utf8');
 src = src.slice(src.indexOf('<script type="module">') + 23, src.indexOf('</script>'));
 src = src.replace(/from '\.\/(\w+)\.js'/g, `from '${ROOT}$1.js'`);
-src += `\nexport const __t = { MultiVoice, Voice, hands, setOutput, OUTPUTS, start, initAudio, processResults, allOff, get tapVoice() { return tapVoice; }, get outIdx() { return outIdx; }, applyProfile, ALL_PROFILES, get profile() { return profile; }, get techno() { return techno; } };`;
+src += `\nexport const __t = { MultiVoice, Voice, hands, setOutput, OUTPUTS, start, initAudio, processResults, allOff, get tapVoice() { return tapVoice; }, get outIdx() { return outIdx; }, applyProfile, setStyle, STYLES, conductor, ALL_PROFILES, get profile() { return profile; }, get techno() { return techno; } };`;
 const PAGE = path.join(os.tmpdir(), 'node-hackathon-page.mjs');
 fs.writeFileSync(PAGE, src);
 const els = {};
@@ -121,5 +121,49 @@ console.log(process.exitCode ? 'SOME FAILED' : 'ALL PASSED');
   assert(on === off && on >= 2 && M.midi.active.size === before, `quarter-tone note: ${on} note-ons, ${off} note-offs, none held`);
   assert(sent.every(b => Number.isInteger(b[1])), 'MIDI bytes are whole numbers');
   T.applyProfile(0, true);
+  console.log(process.exitCode ? 'SOME FAILED' : 'ALL PASSED');
+}
+
+// --- play styles, end to end: synthetic hands through processResults on a fake clock ---
+{
+  const T = P.__t; let clock = 1e6; performance.now = () => clock;
+  // a hand in screen px (wrist at cx,cy; palm 100 px), converted to un-mirrored normalised camera coords
+  const hand = (cx, cy, ext = 190) => {
+    const p = Array.from({ length: 21 }, () => ({ x: cx, y: cy }));
+    p[9] = { x: cx, y: cy - 100 }; p[5] = { x: cx - 30, y: cy - 95 }; p[17] = { x: cx + 30, y: cy - 90 };
+    p[8] = { x: cx - 30, y: cy - ext }; p[12] = { x: cx, y: cy - ext }; p[16] = { x: cx + 20, y: cy - ext }; p[20] = { x: cx + 40, y: cy - ext + 10 };
+    p[4] = { x: cx - 80, y: cy - 60 };
+    return p.map(q => ({ x: 1 - q.x / 1280, y: q.y / 720 }));
+  };
+  const feed = (frames, right, left) => { for (let i = 0; i < frames; i++) { clock += 16.7;
+    const lm = [right(i)], hd = [[{ categoryName: 'Left' }]]; if (left) { lm.push(left(i)); hd.push([{ categoryName: 'Right' }]); }
+    T.processResults({ landmarks: lm, handedness: hd }, 1280, 720); } };
+  const style = id => T.setStyle(T.STYLES.findIndex(s => s.id === id), true);
+  const ons = ch => sent.filter(b => b[0] === (0x90 | (ch - 1))).length, offs = ch => sent.filter(b => b[0] === (0x80 | (ch - 1))).length;
+  const beatY = i => 450 + 60 * Math.sin(i / 60 * 2 * Math.PI * 2);   // 120 bpm
+  T.setOutput(2); T.applyProfile(T.ALL_PROFILES.findIndex(p => p.id === 'dvorak'), true);   // right lead = violin ch1, left = cello ch4
+
+  style('open'); sent.length = 0;
+  feed(10, () => hand(900, 450));
+  assert(hands.Right.down && ons(1) === 1, 'open hand: an open hand starts a note without a pinch');
+  feed(10, () => hand(900, 450, 100));
+  assert(!hands.Right.down && offs(1) === 1, 'open hand: a fist stops it');
+
+  style('strike'); sent.length = 0;
+  feed(180, i => hand(900, beatY(i)));
+  assert(ons(1) >= 4 && ons(1) <= 7, `strike: ${ons(1)} notes from 3 s of beating at 120 bpm`);
+  feed(60, () => hand(900, 450));
+  assert(!hands.Right.down && ons(1) === offs(1), 'strike: holding still ends the note, every note-on has its note-off');
+
+  style('conduct'); sent.length = 0;
+  feed(180, i => hand(900, beatY(i)));
+  assert(ons(1) >= 4 && ons(4) === 0 && Math.abs(60000 / T.conductor.interval - 120) < 15, `conduct: ${ons(1)} melody steps, no bass yet, tempo ${(60000 / T.conductor.interval).toFixed(0)} bpm`);
+  feed(180, i => hand(900, beatY(i)), () => hand(300, 400));
+  assert(ons(4) >= 3, `conduct: an open left hand brings in the bass (${ons(4)} notes on the cello channel)`);
+  feed(30, i => hand(900, beatY(i)), () => hand(300, 400, 100));
+  assert(!hands.Left.down, 'conduct: a left fist cuts the bass off');
+  feed(200, () => hand(900, 450));
+  assert(!hands.Right.down && ons(1) === offs(1), 'conduct: stop beating and the music stops');
+  style('pinch'); T.applyProfile(0, true);
   console.log(process.exitCode ? 'SOME FAILED' : 'ALL PASSED');
 }

@@ -38,7 +38,7 @@ export class HandPlayer {
   // key: 'Left' | 'Right'. route(): { browser, midi }. scale(): { steps, root }
   constructor(key, { route, scale, profile }) {
     this.key = key; this.route = route; this.scale = scale;
-    this.m = null; this.dims = null; this.octave = 0; this.harmonyOn = true; this.instIdx = 0;
+    this.m = null; this.dims = null; this.octave = 0; this.harmonyOn = true; this.instIdx = 0; this.gain = 1;
     this.lead = null; this.leadMidi = null; this.harm = [];
     this.wave = new WaveLayer(sampler.out);
     this.tremLfo = null;
@@ -69,9 +69,9 @@ export class HandPlayer {
   chord(m) { const { steps, root } = this.scale(); return harmonize(this.profile.harmony, m, steps, root); }
 
   on(m) {
-    this.m = m; const n = m + this.octave, r = this.route(), lvl = this.profile.dyn.level;
+    this.m = m; const n = m + this.octave, r = this.route(), lvl = this.profile.dyn.level * this.gain;
     if (r.browser) this.lead.on(n, lvl);
-    if (r.midi) this.leadMidi.on(n);
+    if (r.midi) this.leadMidi.on(n, 30 + 97 * Math.min(1, this.gain));
     if (this.harmonyOn) this.chord(n).forEach((c, i) => {
       const h = this.harm[i]; if (!h) return;
       if (r.browser) h.voice.on(c.note, lvl * this.profile.dyn.harmonyLevel * c.level);
@@ -96,6 +96,7 @@ export class HandPlayer {
     for (const h of this.harm) { h.voice.shape({ ...d, bright: d.bright * 0.6 }); h.midi.shape(d); }
   }
   applySound() {}
+  setGain(x) { this.gain = x; }   // loudness of the next note, 0..1 (strike and conduct styles)
   sync() { if (this.m != null) { const m = this.m; this.off(); this.on(m); } else this.off(); } // after an output switch
   idle() { this.wave.set(0, 0.5, 'breath'); }   // hand left the frame
   dispose() { this.off(); this.wave.dispose(); }

@@ -5,7 +5,7 @@ Static site, no build step. `index.html` is the shell; logic lives in ES modules
 - Run: `python3 -m http.server 8001`, open `http://localhost:8001/?role=solo` (camera needs localhost or HTTPS).
 - Test: `node tests/smoke.test.mjs && node tests/gestures.test.mjs && node tests/take.test.mjs` (stubs; no browser).
 - No camera: add `&demo=1` for synthetic hands. Jump to a state with `&profile=dvorak&look=oil&out=both`.
-- Keys: `M` mode, `L` look, `H` hide UI, `R` record a take, `Esc` all notes off.
+- Keys: `M` mode, `P` play style, `L` look, `H` hide UI, `R` record a take, `Esc` all notes off.
 - Render a take: `node tools/render.mjs take.handtake --surface ceiling` (once: `cd tools && npm install && npx playwright install chromium`; needs ffmpeg).
 - Live feel comes first: a lead voice's `dyn.attack` stays under ~0.03 s, and nothing heavy goes in `processResults` or `frame`.
 
@@ -18,6 +18,7 @@ Where things go (each is data-first, so most changes are one entry in one file):
 | How notes and movement become marks | `marks.js` → `painters` |
 | Take file layout (must match in recorder and renderer) | `take.js` → `O`, `FRAME` |
 | Gesture thresholds | `gestures.js` constants at the top |
+| How a hand starts and stops notes (pinch, open hand, strike, conduct) | `play.js` |
 | MIDI channels / CC mapping | `midi.js` (`MIDI_CHANNELS`, `CC_MAP`), `profiles.js` (`SECTIONS`) |
 
 Overview, art references and roadmap: `PROJECT.md`.
