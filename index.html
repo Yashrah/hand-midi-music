@@ -68,6 +68,7 @@ import { HandPlayer } from './orchestra.js';
 import { TechnoEngine, TechnoPlayer } from './techno.js';
 import { LOOKS, SEATS, seatHue, createPainter } from './visuals.js';
 import { createMarker } from './marks.js';
+import { createRecorder } from './take.js';
 import { demoResult } from './demo.js';
 const MP_VER = '0.10.14';
 const MP_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}`;
@@ -313,10 +314,20 @@ function initGL() {
 let painter = null;
 
 let W = 0, H = 0, DPR = 1, GLS = 1;
+// Responsiveness guard: if drawing can't keep up, the picture gets softer rather than the instrument getting slower.
+// Only steps down (a reload restores full resolution), so it can't oscillate.
+let resMul = 1;
+const perf = { ms: 16.7, slowSince: 0 };
+function guardFrameRate(now, dt) {
+  perf.ms += (dt * 1000 - perf.ms) * 0.05;
+  if (perf.ms < 21) { perf.slowSince = 0; return; }          // 48 fps or better
+  perf.slowSince ||= now;
+  if (now - perf.slowSince > 1500 && resMul > 0.45) { resMul *= 0.8; perf.slowSince = 0; perf.ms = 16.7; resize(); }
+}
 function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, 2);
   // the orb is soft, so it doesn't need full resolution; the phone keeps its GPU for hand tracking
-  GLS = role === 'cam' ? 0.6 : Math.min(DPR, 1.5);
+  GLS = (role === 'cam' ? 0.6 : Math.min(DPR, 1.5)) * resMul;
   W = innerWidth; H = innerHeight;
   ui.width = W * DPR; ui.height = H * DPR; g.setTransform(DPR, 0, 0, DPR, 0, 0);
   glc.width = Math.round(W * GLS); glc.height = Math.round(H * GLS);
@@ -436,6 +447,7 @@ function frame(now) {
   ripples.forEach((r, i) => ripBuf.set([r.x, r.y, (now - r.t0) / 1000, r.amp], i * 4));
 
   const dt = Math.min(0.1, (now - lastFrame) / 1000 || 0.016); lastFrame = now;
+  guardFrameRate(now, dt);
   let L = LOOKS[lookIdx];
   if (L.nature) L = natureLook(L, dt, now);
   if (L.fire) L = fireLook(L, dt, now);
@@ -456,8 +468,10 @@ function frame(now) {
     });
     updateSeats(dt, L);
     if (L.scroll && profile.kind === 'techno' && techno) L = { ...L, scroll: 0.8 * techno.bpm / 240 }; // one bar = 0.8 of the screen height
-    painter.render({ marks: L.painter ? markFrame(L, dt, now) : null, look: L, t, dt, w: glc.width, h: glc.height, seg: segBuf, hand: energyBuf, vel: velBuf, ctr: ctrBuf,
-      col: colBuf, rip: ripBuf, seat: seatBuf, seatCol: seatColBuf, pulse });
+    const rs = { marks: L.painter ? markFrame(L, dt, now) : null, look: L, t, dt, w: glc.width, h: glc.height, seg: segBuf, hand: energyBuf, vel: velBuf, ctr: ctrBuf,
+      col: colBuf, rip: ripBuf, seat: seatBuf, seatCol: seatColBuf, pulse };
+    painter.render(rs);
+    rec.push(now, dt, L, lookIdx, rs);
   } else if (prog) {
     gl.useProgram(prog); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, glc.width, glc.height);
     gl.uniform2f(U.uRes, glc.width, glc.height); gl.uniform1f(U.uTime, t); gl.uniform1f(U.uLevel, level);
@@ -657,6 +671,7 @@ function updateHud() {
   const audioLine = `audio out  ${audio.toFixed(0)} ms${out == null ? ' (buffer only)' : ''} · ` +
     `${ctx ? (ctx.state === 'running' ? 'on' : 'BLOCKED – tap the screen') : 'off'} · level ${(level * 100).toFixed(0)}%\n` +
     (profile.kind !== 'synth' ? `hands      R: ${hands.Right.voice?.status?.() ?? '–'} · L: ${hands.Left.voice?.status?.() ?? '–'}${loadingCount() ? ` · loading ${loadingCount()} instrument(s)` : ''}\n` : '') +
+    `render     ${(1000 / perf.ms).toFixed(0)} fps · resolution ${(resMul * 100).toFixed(0)}%${rec.active ? ` · REC ${rec.seconds.toFixed(0)} s` : ''}\n` +
     (LOOKS[lookIdx].fire ? `heat       ${'█'.repeat(Math.round(mood.heat * 20)).padEnd(20, '·')} ${(mood.heat * 100).toFixed(0)}%\n` : '') +
     (outIdx ? `midi       ${midi.status.replace(/^MIDI:? ?(→ )?/, '')} · ${midi.sent} sent · ${midi.active.size} held${midi.last ? ' · ' + midi.last : ''}\n` : '');
   if (role === 'view') {
@@ -811,6 +826,30 @@ function setLook(i, pin) {
   painter?.clear();
 }
 $('lookBtn').onclick = e => { setLook(lookIdx + 1, true); sendConfig(); e.currentTarget.blur(); };
+// ---------- recording a take (R) ----------
+// The picture is recorded as the paint engine's inputs (take.js), the sound as an Opus file. Both download on stop.
+const rec = createRecorder();
+let audioRec = null, recDest = null;
+const save = (blob, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
+function toggleRecord() {
+  if (!rec.active) {
+    if (LOOKS[lookIdx].id === 'orb') return toast('Not recording', 'The Orb look cannot be re-rendered. Pick another look first.');
+    rec.start({ looks: LOOKS.map(l => l.id), aspect: W / H, mode: profile.id, look: LOOKS[lookIdx].id, started: new Date().toISOString() });
+    if (ctx && window.MediaRecorder) {
+      recDest = ctx.createMediaStreamDestination(); analyser.connect(recDest);
+      const parts = [];
+      audioRec = new MediaRecorder(recDest.stream, { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: 256000 });
+      audioRec.ondataavailable = e => parts.push(e.data);
+      audioRec.onstop = () => { save(new Blob(parts, { type: 'audio/webm' }), audioRec.name + '.webm'); analyser.disconnect(recDest); recDest = audioRec = null; };
+      audioRec.start();
+    }
+    return toast('Recording', 'Press R again to stop and save the take.');
+  }
+  const name = 'take-' + new Date().toTimeString().slice(0, 8).replace(/:/g, ''), secs = rec.seconds;
+  save(new Blob([rec.stop()], { type: 'application/octet-stream' }), name + '.handtake');
+  if (audioRec) { audioRec.name = name; audioRec.stop(); }
+  toast('Saved', `${name}.handtake and .webm (${secs.toFixed(0)} s) are in your Downloads folder.`);
+}
 let toastTimer;
 function toast(title, body) {
   const el = $('toast'); el.innerHTML = `<b>${title}</b>${body}`; el.classList.remove('hidden'); el.style.opacity = 1;
@@ -831,6 +870,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') allOff('Esc');
   else if (e.key === 'm') $('profBtn').click();
   else if (e.key === 'l') $('lookBtn').click();
+  else if (e.key === 'r') toggleRecord();
   else if (e.key === 'h') { $('bar').classList.toggle('hidden'); if (showStats) $('statsBtn').click(); } // clean screen for the wall
 });
 window.addEventListener('pagehide', () => panic('page closing'));

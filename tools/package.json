@@ -1,0 +1,9 @@
+{
+  "name": "hand-music-tools",
+  "private": true,
+  "type": "module",
+  "description": "Offline video renderer for .handtake files. Needs ffmpeg on PATH.",
+  "dependencies": {
+    "playwright": "1.49.1"
+  }
+}

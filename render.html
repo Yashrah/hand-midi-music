@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hand Music: render a take</title>
+<style>
+  body { margin: 0; background: #111; color: #ddd; font: 14px/1.5 system-ui, sans-serif; }
+  #panel { padding: 14px 18px; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  select, button, input { font: inherit; }
+  #out { display: block; max-width: 100vw; max-height: calc(100vh - 70px); margin: 0 auto; background: #000; }
+  #gl { display: none; }
+</style>
+</head>
+<body>
+<div id="panel">
+  <input type="file" id="file" accept=".handtake">
+  <label>Surface <select id="surface">
+    <option value="ceiling">Ceiling LED 3840 × 1560</option>
+    <option value="circle">Circular LED 1920 × 1904</option>
+    <option value="wall">Projector wall 8640 × 2160</option>
+    <option value="hd">Preview 1920 × 1080</option>
+  </select></label>
+  <label>Window <select id="window">
+    <option value="full">whole picture</option>
+    <option value="left">left half</option>
+    <option value="right">right half</option>
+  </select></label>
+  <button id="play" disabled>Preview</button>
+  <span id="info">Choose a .handtake file (recorded with R in the app).</span>
+</div>
+<canvas id="gl"></canvas>
+<canvas id="out"></canvas>
+<script type="module">
+// Repaints a take (take.js) at the resolution of a NODE surface. Preview plays it here in real time;
+// tools/render.mjs drives stepFrame() / framePNG() to write a video file frame by frame.
+import { LOOKS, createPainter } from './visuals.js';
+import { parseTake, remapX, O } from './take.js';
+
+const SURFACES = { ceiling: [3840, 1560], circle: [1920, 1904], wall: [8640, 2160], hd: [1920, 1080] };
+const NSEG = 26, $ = id => document.getElementById(id), Q = new URLSearchParams(location.search);
+const glc = $('gl'), out = $('out'), g = out.getContext('2d');
+const gl = glc.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: true });
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+const painter = createPainter(gl, NSEG);
+
+let take = null, cursor = 0, outFrame = 0, w = 0, h = 0, circle = false, win = 'full';
+const scratch = new Float32Array(600);
+
+function setup(surface = $('surface').value, windowName = $('window').value) {
+  [w, h] = SURFACES[surface]; circle = surface === 'circle'; win = windowName;
+  glc.width = out.width = w; glc.height = out.height = h;
+  painter.clear(); cursor = 0; outFrame = 0;
+  if (take) $('info').textContent = `${take.header.mode} / ${take.header.look} · ${take.header.seconds.toFixed(1)} s · ${take.frames} frames → ${w} × ${h}`;
+}
+
+// feed one recorded frame to the painter
+function paint(i) {
+  const f = scratch.subarray(0, take.header.frame); f.set(take.at(i));
+  const base = LOOKS.find(l => l.id === take.header.looks[Math.round(f[O.look])]);
+  const liveHalf = Math.max(take.header.aspect, 1) / 2, targetHalf = Math.max(w / h, 1) / 2;
+  const scroll = f[O.scroll] > 0;   // a scrolling cloth is written at its right edge, so it is never cropped
+  const [x0, x1] = scroll || win === 'full' ? [-liveHalf, liveHalf] : win === 'left' ? [-liveHalf, 0] : [0, liveHalf];
+  remapX(f, x0, x1, targetHalf);
+  const L = { ...base, bg: [f[O.bg], f[O.bg + 1], f[O.bg + 2]], stream: f[O.stream], flow: f[O.flow], ambient: f[O.ambient],
+    persist: f[O.persist], heat: f[O.heat], scroll: f[O.scroll] };
+  const s = (o, n) => f.subarray(o, o + n);
+  painter.render({ look: L, t: f[O.t], dt: f[O.dt], w, h, seg: s(O.seg, 208), hand: s(O.hand, 6), vel: s(O.vel, 4), ctr: s(O.ctr, 4),
+    col: s(O.col, 6), rip: s(O.rip, 16), seat: s(O.seat, 64), seatCol: s(O.seatCol, 48), pulse: f[O.pulse],
+    marks: { A: s(O.mA, 64), B: s(O.mB, 64), C: s(O.mC, 64) } });
+}
+function present() {
+  g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
+  g.save();
+  if (circle) { g.beginPath(); g.arc(w / 2, h / 2, Math.min(w, h) / 2, 0, Math.PI * 2); g.clip(); }
+  g.drawImage(glc, 0, 0);
+  g.restore();
+}
+
+// Advance the painting to output frame number outFrame at `fps`, then draw it. Returns false when the take is over.
+function stepFrame(fps) {
+  const tOut = outFrame / fps;
+  if (tOut > take.header.seconds) return false;
+  while (cursor < take.frames && take.at(cursor)[O.t] <= tOut) paint(cursor++);
+  present(); outFrame++;
+  return true;
+}
+const framePNG = () => out.toDataURL('image/png').slice(22);
+
+async function load(buf) { take = parseTake(buf); setup(); $('play').disabled = false; }
+$('file').onchange = async e => load(await e.target.files[0].arrayBuffer());
+$('surface').onchange = $('window').onchange = () => setup();
+let playing = 0;
+$('play').onclick = () => {
+  setup(); const t0 = performance.now(), run = ++playing;
+  const tick = () => { if (run !== playing) return; outFrame = Math.floor((performance.now() - t0) / 1000 * 60); if (stepFrame(60)) requestAnimationFrame(tick); };
+  tick();
+};
+if (Q.get('surface')) $('surface').value = Q.get('surface');
+if (Q.get('window')) $('window').value = Q.get('window');
+Object.assign(window, { loadTake: load, setup, stepFrame, framePNG, takeInfo: () => take?.header });
+</script>
+</body>
+</html>
