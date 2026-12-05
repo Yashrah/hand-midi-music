@@ -19,7 +19,9 @@
     background: radial-gradient(circle at 50% 50%, #7f9bff 0, #3060ff 28%, #fff 62%); }
   #start h1 { margin: 0; font-size: 26px; }
   #start p { margin: 0; max-width: 270px; line-height: 1.45; font-size: 14px; }
-  #go { font-size: 16px; padding: 12px 30px; color: #fff; background: rgba(255,255,255,.22); border: 1px solid rgba(255,255,255,.5); }
+  #roles { display: flex; flex-direction: column; gap: 10px; }
+  .go { font-size: 15px; padding: 12px 26px; color: #fff; background: rgba(255,255,255,.22); border: 1px solid rgba(255,255,255,.5); }
+  #room { font-size: 12px; opacity: .85; }
   #msg { min-height: 1.4em; font-size: 13px; }
   .hidden { display: none !important; }
 </style>
@@ -38,7 +40,12 @@
   <h1>Hand Music</h1>
   <p><b>Pinch</b> to play. <b>Height</b> picks the note, <b>opening your fingers</b> brightens it,
      <b>moving closer</b> makes it drier, <b>tilting</b> adds shimmer. Two hands, two voices.</p>
-  <button id="go">Start</button>
+  <div id="roles">
+    <button class="go" data-role="cam">Phone: camera + gestures</button>
+    <button class="go" data-role="view">Screen: visuals + sound</button>
+    <button class="go" data-role="solo">Everything on this device</button>
+  </div>
+  <div id="room"></div>
   <div id="msg"></div>
 </div>
 
@@ -49,6 +56,13 @@ const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/hand_landmark
 
 const $ = id => document.getElementById(id);
 const video = $('video'), glc = $('gl'), ui = $('ui'), g = ui.getContext('2d'), hud = $('hud');
+// role: 'solo' (camera, visuals and sound on one device), 'cam' (phone: tracks hands, sends them),
+// 'view' (screen: receives hands, draws and plays). cam and view pair up through a shared room code.
+const Q = new URLSearchParams(location.search);
+let role = ['solo', 'cam', 'view'].includes(Q.get('role')) ? Q.get('role') : null;
+const ROOM = (Q.get('room') || 'node').toLowerCase().replace(/[^a-z0-9-]/g, '') || 'node';
+const HUB_ID = `handmusic-${ROOM}-cam`;
+const linkFor = r => `${location.origin}${location.pathname}?role=${r}&room=${ROOM}`;
 const clamp01 = v => Math.max(0, Math.min(1, v));
 const lerp = (a, b, k) => a + (b - a) * k;
 
@@ -205,7 +219,7 @@ void main() {
   for (int i = 0; i < 4; i++) {
     vec4 r = uRip[i];
     float d = length(p - r.xy) - r.z * 0.55;
-    hgt += sin(d * 38.) * exp(-r.z * 2.2) * smoothstep(0.22, 0., abs(d)) * r.w * 0.22;
+    hgt += sin(d * 38.) * exp(-r.z * 2.2) * smoothstep(0.22, 0., abs(d)) * r.w * 0.14;
   }
   // fake 3D: light the height field as if the hand pushes the colour out towards the viewer
   vec2 gr = vec2(dFdx(hgt), dFdy(hgt)) * m;
@@ -249,7 +263,8 @@ function initGL() {
 let W = 0, H = 0, DPR = 1, GLS = 1;
 function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, 2);
-  GLS = Math.min(DPR, 1.5);   // the orb is soft, so it doesn't need full resolution
+  // the orb is soft, so it doesn't need full resolution; the phone keeps its GPU for hand tracking
+  GLS = role === 'cam' ? 0.6 : Math.min(DPR, 1.5);
   W = innerWidth; H = innerHeight;
   ui.width = W * DPR; ui.height = H * DPR; g.setTransform(DPR, 0, 0, DPR, 0, 0);
   glc.width = Math.round(W * GLS); glc.height = Math.round(H * GLS);
@@ -288,7 +303,7 @@ function frame(now) {
 
   HAND_KEYS.forEach((k, hi) => {
     const st = hands[k];
-    st.vis = lerp(st.vis, now - st.seen < 150 ? 1 : 0, 0.15);
+    st.vis = lerp(st.vis, now - st.seen < 250 ? 1 : 0, 0.15);
     if (st.pts) SEGS.forEach(([a, b], i) => {
       const o = (hi * NSEG + i) * 4, pa = toGL(st.pts[a].x, st.pts[a].y), pb = toGL(st.pts[b].x, st.pts[b].y);
       segBuf[o] = pa[0]; segBuf[o + 1] = pa[1]; segBuf[o + 2] = pb[0]; segBuf[o + 3] = pb[1];
@@ -342,9 +357,9 @@ function drawUI() {
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
 // res: MediaPipe HandLandmarkerResult. Exposed on window so it can be driven with fake data in tests.
-function processResults(res) {
+function processResults(res, srcW, srcH) {
   const now = performance.now();
-  const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
+  const vw = srcW || video.videoWidth || 640, vh = srcH || video.videoHeight || 480;
   const s = Math.max(W / vw, H / vh), dw = vw * s, dh = vh * s, dx = (W - dw) / 2, dy = (H - dh) / 2;
   const used = new Set();
   const lms = res.landmarks || [];
@@ -369,26 +384,110 @@ function processResults(res) {
     d.space = lerp(d.space, 1 - near, k);
     d.shimmer = lerp(d.shimmer, clamp01((tilt - 0.25) / 0.9), k);
     d.pan = (st.x / W) * 2 - 1;
-    if (!st.voice) continue;
-    st.voice.shape(d);
+    st.voice?.shape(d);
 
     if (!st.down && pinch < PINCH_ON) {
       st.down = true;
       st.idx = noteIndexAt(st.y / H, null);
-      st.voice.on(notes[st.idx] + st.octave);
+      st.voice?.on(notes[st.idx] + st.octave);
       ripple(st.x, st.y);
     } else if (st.down && pinch > PINCH_OFF) {
-      st.down = false; st.voice.off();
+      st.down = false; st.voice?.off();
     } else if (st.down) {
       const idx = noteIndexAt(st.y / H, st.idx);
-      if (idx !== st.idx) { st.idx = idx; st.voice.move(notes[idx] + st.octave); ripple(st.x, st.y, 0.6); }
+      if (idx !== st.idx) { st.idx = idx; st.voice?.move(notes[idx] + st.octave); ripple(st.x, st.y, 0.6); }
     }
   }
   for (const st of Object.values(hands)) { // release voices whose hand disappeared
-    if (st.down && now - st.seen > 150) { st.down = false; st.voice?.off(); }
+    if (st.down && now - st.seen > 250) { st.down = false; st.voice?.off(); }
   }
 }
 window.processResults = processResults;
+
+// ---------- networking (WebRTC data channels via PeerJS; no server of our own) ----------
+// The camera is the hub with a well-known id derived from the room; any number of screens connect to it.
+let peer, hub, conns = [], seq = 0, lastSeq = -1, retryTimer;
+const net = { status: 'offline', rtt: null, remote: null, lastRx: 0 };
+function loadPeerJS() {
+  return new Promise((ok, err) => {
+    const el = document.createElement('script');
+    el.src = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
+    el.onload = ok; el.onerror = () => err(new Error('Could not load the networking library.'));
+    document.head.append(el);
+  });
+}
+function peerOpts() { // ?peer=host:port points at a self-hosted PeerJS server instead of the public one
+  const p = Q.get('peer'); if (!p) return {};
+  const [host, port] = p.split(':'), local = host === 'localhost' || host === '127.0.0.1';
+  return { host, port: +port || (local ? 9000 : 443), path: '/', secure: !local };
+}
+function initCamNet() {
+  net.status = 'connecting…';
+  peer = new Peer(HUB_ID, peerOpts());
+  peer.on('open', () => { net.status = 'ready'; });
+  peer.on('connection', c => {
+    const drop = () => { conns = conns.filter(x => x !== c); };
+    c.on('open', () => { conns.push(c); c.send(configMsg()); });
+    c.on('data', d => { if (d?.t === 'p') c.send({ t: 'q', ts: d.ts }); });
+    c.on('close', drop); c.on('error', drop);
+  });
+  peer.on('disconnected', () => { net.status = 'reconnecting…'; if (!peer.destroyed) peer.reconnect(); });
+  peer.on('error', e => {
+    net.status = e.type === 'unavailable-id' ? `room "${ROOM}" already has a camera` : 'error: ' + e.type;
+    if (['unavailable-id', 'network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) {
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => { peer.destroy(); conns = []; initCamNet(); }, 3000);
+    }
+  });
+}
+function broadcast(res) {
+  if (!conns.length) return;
+  const r = v => Math.round(v * 1e4) / 1e4;
+  const msg = { t: 'h', n: seq++, vw: video.videoWidth, vh: video.videoHeight,
+    l: (res.landmarks || []).map(lm => lm.flatMap(p => [r(p.x), r(p.y)])),
+    h: (res.handedness || []).map(h => h[0]?.categoryName),
+    fps: Math.round(stat.fps), inf: r(stat.infer), age: stat.age == null ? null : Math.round(stat.age) };
+  for (const c of conns) if (c.open) c.send(msg);
+}
+const configMsg = () => ({ t: 'c', s: soundIdx, c: scaleIdx });
+function sendConfig() { for (const c of conns) if (c.open) c.send(configMsg()); }
+
+function initViewNet() {
+  net.status = 'connecting…';
+  peer = new Peer(peerOpts());
+  peer.on('open', connectHub);
+  peer.on('disconnected', () => { if (!peer.destroyed) peer.reconnect(); });
+  peer.on('error', e => {
+    if (e.type === 'peer-unavailable') { net.status = 'waiting for camera…'; retry(1500); }
+    else { net.status = 'error: ' + e.type; retry(3000); }
+  });
+  setInterval(() => { if (hub?.open) hub.send({ t: 'p', ts: performance.now() }); }, 1000);
+}
+function retry(ms) { clearTimeout(retryTimer); retryTimer = setTimeout(connectHub, ms); }
+function connectHub() {
+  if (hub?.open) return;
+  if (peer.destroyed) { initViewNet(); return; }
+  if (peer.disconnected) { peer.reconnect(); retry(1500); return; }
+  try { hub?.close(); } catch (e) {}
+  const c = hub = peer.connect(HUB_ID, { serialization: 'json' });
+  net.status = 'looking for camera…';
+  c.on('open', () => { net.status = 'connected'; lastSeq = -1; });
+  c.on('data', onHubData);
+  c.on('close', () => { if (hub === c) { net.status = 'camera disconnected'; hub = null; retry(1000); } });
+  retry(6000); // if nothing opens, try again
+}
+function onHubData(d) {
+  if (!d) return;
+  if (d.t === 'h') {
+    if (d.n <= lastSeq && lastSeq - d.n < 1000) return; // stale packet that arrived out of order
+    lastSeq = d.n; net.lastRx = performance.now(); net.remote = d;
+    processResults({
+      landmarks: d.l.map(a => { const pts = []; for (let i = 0; i < a.length; i += 2) pts.push({ x: a[i], y: a[i + 1] }); return pts; }),
+      handedness: d.h.map(n => [{ categoryName: n }]),
+    }, d.vw, d.vh);
+  } else if (d.t === 'c') { setSound(d.s); setScale(d.c); }
+  else if (d.t === 'q') net.rtt = ema(net.rtt, performance.now() - d.ts, 0.3);
+}
 
 // ---------- latency stats ----------
 const stat = { fps: 0, infer: 0, age: null, frames: 0, t0: performance.now(), delegate: '-' };
@@ -397,14 +496,31 @@ function updateHud() {
   const base = (ctx?.baseLatency || 0) * 1000;
   const out = ctx?.outputLatency != null ? ctx.outputLatency * 1000 : null;
   const audio = out != null ? Math.max(out, base) : base;
+  const audioLine = `audio out  ${audio.toFixed(0)} ms${out == null ? ' (buffer only)' : ''}\n`;
+  if (role === 'view') {
+    const r = net.remote, live = r && performance.now() - net.lastRx < 1000;
+    const hop = net.rtt != null ? net.rtt / 2 : null;
+    const pipe = r ? (r.age != null ? r.age : r.inf + (r.fps ? 500 / r.fps : 0)) : 0;
+    hud.textContent =
+      `room       ${ROOM} · ${net.status}\n` +
+      `camera     ${live ? `${r.fps} fps · inference ${r.inf.toFixed(0)} ms · frame age ${r.age ?? 'n/a'}` : 'no data'}\n` +
+      `network    ${hop != null ? hop.toFixed(0) + ' ms one way' : '–'}\n` + audioLine +
+      `≈ total    ${live && hop != null ? (pipe + hop + audio).toFixed(0) + ' ms' + (r.age == null ? ' + camera' : '') : '–'}`;
+    return;
+  }
   const frameMs = stat.fps ? 1000 / stat.fps : 0;
   const pipeline = stat.age != null ? stat.age : stat.infer + frameMs / 2;
-  hud.textContent =
+  let txt =
     `camera     ${video.videoWidth}x${video.videoHeight} @ ${stat.fps.toFixed(0)} fps\n` +
     `inference  ${stat.infer.toFixed(1)} ms (${stat.delegate})\n` +
-    `frame age  ${stat.age != null ? stat.age.toFixed(0) + ' ms' : 'n/a'}\n` +
-    `audio out  ${audio.toFixed(0)} ms${out == null ? ' (buffer only)' : ''}\n` +
-    `≈ total    ${(pipeline + audio).toFixed(0)} ms${stat.age == null ? ' + camera' : ''}`;
+    `frame age  ${stat.age != null ? stat.age.toFixed(0) + ' ms' : 'n/a'}\n`;
+  if (role === 'cam') {
+    txt += `room       ${ROOM} · ${conns.length ? conns.length + ' screen' + (conns.length > 1 ? 's' : '') + ' connected' : net.status + ', no screens yet'}\n` +
+           `view link  ${linkFor('view').replace(/^https?:\/\//, '')}`;
+  } else {
+    txt += audioLine + `≈ total    ${(pipeline + audio).toFixed(0)} ms${stat.age == null ? ' + camera' : ''}`;
+  }
+  hud.textContent = txt;
 }
 setInterval(updateHud, 250);
 
@@ -415,7 +531,7 @@ function onFrame(now, meta) {
     const t = performance.now();
     const res = landmarker.detectForVideo(video, t);
     const t1 = performance.now();
-    processResults(res);
+    handleLocal(res);
     stat.infer = ema(stat.infer, t1 - t);
     if (meta?.captureTime) stat.age = ema(stat.age, t1 - meta.captureTime);
     stat.frames++;
@@ -423,6 +539,8 @@ function onFrame(now, meta) {
   }
   schedule();
 }
+function handleLocal(res) { processResults(res); if (role === 'cam') broadcast(res); }
+window.handleLocal = handleLocal;
 function schedule() {
   if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(onFrame);
   else requestAnimationFrame(t => onFrame(t, null));
@@ -440,47 +558,68 @@ async function createLandmarker() {
   catch (e) { landmarker = await HandLandmarker.createFromOptions(fileset, opts('CPU')); stat.delegate = 'CPU'; }
 }
 
-async function start() {
-  const msg = $('msg'), go = $('go');
-  go.disabled = true;
+async function start(chosen) {
+  const msg = $('msg'), btns = document.querySelectorAll('.go');
+  btns.forEach(b => b.disabled = true);
   try {
-    if (!ctx) { // audio must be created inside the tap for iOS
+    role = chosen;
+    history.replaceState(null, '', `?role=${role}&room=${ROOM}${Q.get('peer') ? '&peer=' + Q.get('peer') : ''}`);
+    resize();
+    if (role !== 'cam' && !ctx) { // sound lives on the screen; audio must be created inside the tap for iOS
       initAudio(); await ctx.resume();
       hands.Left.voice = new Voice(); hands.Right.voice = new Voice(); tapVoice = new Voice();
       tapVoice.shape({ bright: 0.7, space: 0.6, shimmer: 0.1, pan: 0 });
     }
-    msg.textContent = 'Requesting camera…';
-    if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera needs HTTPS (or localhost).');
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } },
-    });
-    video.srcObject = stream; await video.play();
-    msg.textContent = 'Loading hand model (~8 MB)…';
-    await createLandmarker();
+    if (role !== 'view') {
+      msg.textContent = 'Requesting camera…';
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera needs HTTPS (or localhost).');
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } },
+      });
+      video.srcObject = stream; await video.play();
+      msg.textContent = 'Loading hand model (~8 MB)…';
+      await createLandmarker();
+    }
+    if (role !== 'solo') {
+      msg.textContent = 'Connecting…';
+      await loadPeerJS();
+      role === 'cam' ? initCamNet() : initViewNet();
+    }
     $('start').classList.add('hidden');
-    schedule();
+    if (role !== 'view') schedule();
+    keepAwake();
   } catch (e) {
     console.error(e);
     msg.textContent = 'Error: ' + (e.message || e);
-    go.disabled = false;
+    btns.forEach(b => b.disabled = false);
   }
 }
-$('go').onclick = start;
+function keepAwake() { navigator.wakeLock?.request('screen').catch(() => {}); }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && role) keepAwake(); });
+document.querySelectorAll('.go').forEach(b => {
+  if (role && b.dataset.role !== role) b.classList.add('hidden'); // a role link shows just its own button
+  b.onclick = () => start(b.dataset.role);
+});
+$('room').textContent = 'Room: ' + ROOM;
 
 // ---------- controls ----------
-$('soundBtn').onclick = () => {
-  soundIdx = (soundIdx + 1) % SOUNDS.length;
+function setSound(i) {
+  soundIdx = i % SOUNDS.length;
   $('soundBtn').textContent = 'Sound: ' + SOUNDS[soundIdx].name;
   for (const v of [hands.Left.voice, hands.Right.voice, tapVoice]) v?.applySound();
-  for (const st of Object.values(hands)) if (st.down) st.voice.move(notes[st.idx] + st.octave);
-};
-$('scaleBtn').onclick = () => {
-  scaleIdx = (scaleIdx + 1) % SCALES.length;
+  for (const st of Object.values(hands)) if (st.down) st.voice?.move(notes[st.idx] + st.octave);
+}
+function setScale(i) {
+  if (i % SCALES.length === scaleIdx) return;
+  scaleIdx = i % SCALES.length;
   $('scaleBtn').textContent = 'Scale: ' + SCALES[scaleIdx].name;
   buildNotes();
-  for (const st of Object.values(hands)) { if (st.down) { st.down = false; st.voice.off(); } }
-};
+  for (const st of Object.values(hands)) { if (st.down) { st.down = false; st.voice?.off(); } }
+}
+// on the phone these buttons also drive every connected screen
+$('soundBtn').onclick = () => { setSound(soundIdx + 1); sendConfig(); };
+$('scaleBtn').onclick = () => { setScale(scaleIdx + 1); sendConfig(); };
 $('statsBtn').onclick = () => {
   showStats = !showStats;
   $('statsBtn').textContent = 'Stats: ' + (showStats ? 'on' : 'off');

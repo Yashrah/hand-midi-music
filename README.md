@@ -11,5 +11,16 @@ Hand-tracked live music. Current state: a single-page latency demo.
 - Tap the screen to play directly, as a touch-latency baseline.
 - The top-left readout shows camera fps, inference time, frame age and audio output latency.
 
+### Phone as camera, separate screen
+
+Open the same page on two devices with the same room code:
+
+- Phone: `?role=cam&room=node` — runs the camera and hand tracking, sends the hand landmarks.
+- Screen: `?role=view&room=node` — draws the visuals and plays the sound. Any number of screens can join.
+
+The devices talk directly over WebRTC (PeerJS), using PeerJS's public server only to find each other, so
+there is no backend to deploy. `&peer=host:port` points both at a self-hosted PeerJS server instead.
+Without a `role` the page offers all three modes, including everything on one device (`?role=solo`).
+
 It is one static file (MediaPipe hand tracking + Web Audio + a WebGL shader). The camera needs HTTPS or
 `localhost`, so serve it from any HTTPS static host, or locally with `python3 -m http.server`.
