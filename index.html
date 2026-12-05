@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Hand Music</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #fff; color: #1a1a2e; overflow: hidden;
+    font-family: -apple-system, system-ui, sans-serif; touch-action: none; user-select: none; -webkit-user-select: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  video { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  #hud { position: fixed; top: max(8px, env(safe-area-inset-top)); left: 10px; font: 10.5px/1.45 ui-monospace, Menlo, monospace;
+    background: rgba(255,255,255,.6); color: #334; padding: 6px 9px; border-radius: 8px; white-space: pre; pointer-events: none; }
+  #bar { position: fixed; bottom: max(12px, env(safe-area-inset-bottom)); left: 0; right: 0; display: flex; gap: 8px; justify-content: center; }
+  button { font: 600 13px system-ui, sans-serif; color: #223; background: rgba(255,255,255,.55); border: 1px solid rgba(40,40,80,.18);
+    padding: 9px 13px; border-radius: 999px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  #start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 16px; text-align: center; padding: 24px; z-index: 5; color: #fff;
+    background: radial-gradient(circle at 50% 50%, #7f9bff 0, #3060ff 28%, #fff 62%); }
+  #start h1 { margin: 0; font-size: 26px; }
+  #start p { margin: 0; max-width: 270px; line-height: 1.45; font-size: 14px; }
+  #roles { display: flex; flex-direction: column; gap: 10px; }
+  .go { font-size: 15px; padding: 12px 26px; color: #fff; background: rgba(255,255,255,.22); border: 1px solid rgba(255,255,255,.5); }
+  #room { font-size: 12px; opacity: .85; }
+  #msg { min-height: 1.4em; font-size: 13px; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<video id="video" playsinline muted autoplay></video>
+<canvas id="gl"></canvas>
+<canvas id="ui"></canvas>
+<div id="hud">–</div>
+<div id="bar">
+  <button id="soundBtn">Sound: Space</button>
+  <button id="scaleBtn">Scale: Pentatonic</button>
+  <button id="statsBtn">Stats: on</button>
+</div>
+<div id="start">
+  <h1>Hand Music</h1>
+  <p><b>Pinch</b> to play. <b>Height</b> picks the note, <b>opening your fingers</b> brightens it,
+     <b>moving closer</b> makes it drier, <b>tilting</b> adds shimmer. Two hands, two voices.</p>
+  <div id="roles">
+    <button class="go" data-role="cam">Phone: camera + gestures</button>
+    <button class="go" data-role="view">Screen: visuals + sound</button>
+    <button class="go" data-role="solo">Everything on this device</button>
+  </div>
+  <div id="room"></div>
+  <div id="msg"></div>
+</div>
+
+<script type="module">
+const MP_VER = '0.10.14';
+const MP_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}`;
+const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+
+const $ = id => document.getElementById(id);
+const video = $('video'), glc = $('gl'), ui = $('ui'), g = ui.getContext('2d'), hud = $('hud');
+// role: 'solo' (camera, visuals and sound on one device), 'cam' (phone: tracks hands, sends them),
+// 'view' (screen: receives hands, draws and plays). cam and view pair up through a shared room code.
+const Q = new URLSearchParams(location.search);
+let role = ['solo', 'cam', 'view'].includes(Q.get('role')) ? Q.get('role') : null;
+const ROOM = (Q.get('room') || 'node').toLowerCase().replace(/[^a-z0-9-]/g, '') || 'node';
+const HUB_ID = `handmusic-${ROOM}-cam`;
+const linkFor = r => `${location.origin}${location.pathname}?role=${r}&room=${ROOM}`;
+const clamp01 = v => Math.max(0, Math.min(1, v));
+const lerp = (a, b, k) => a + (b - a) * k;
+
+// ---------- music config ----------
+const SOUNDS = [
+  { name: 'Space', t1: 'sawtooth', t2: 'sawtooth', octave: 0, attack: 0.05, release: 0.5, glide: 0.04 },
+  { name: 'Glass', t1: 'sine', t2: 'triangle', octave: 0, attack: 0.004, release: 0.3, glide: 0.005 },
+  { name: 'Deep', t1: 'triangle', t2: 'sawtooth', octave: -12, attack: 0.09, release: 0.8, glide: 0.06 },
+];
+const SCALES = [
+  { name: 'Pentatonic', steps: [0, 2, 4, 7, 9] },
+  { name: 'Major', steps: [0, 2, 4, 5, 7, 9, 11] },
+  { name: 'Minor', steps: [0, 2, 3, 5, 7, 8, 10] },
+  { name: 'Chromatic', steps: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] },
+];
+const NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
+const BASE_MIDI = 57;          // A3 at the bottom
+const OCTAVES = 2;
+const TOP = 0.12, BOTTOM = 0.88; // playable vertical region (fraction of screen)
+const PINCH_ON = 0.30, PINCH_OFF = 0.45; // thumb–index distance / palm size
+
+let soundIdx = 0, scaleIdx = 0, showStats = true;
+let notes = [];
+function buildNotes() {
+  notes = [];
+  for (let o = 0; o < OCTAVES; o++) for (const s of SCALES[scaleIdx].steps) notes.push(BASE_MIDI + 12 * o + s);
+  notes.push(BASE_MIDI + 12 * OCTAVES);
+}
+buildNotes();
+const midiHz = m => 440 * Math.pow(2, (m - 69) / 12);
+const noteName = m => NAMES[m % 12] + (Math.floor(m / 12) - 1);
+const noteHue = m => ((m % 12) * 30 + 220) % 360;
+
+function noteIndexAt(yFrac, prev) {
+  const pos = (BOTTOM - yFrac) / (BOTTOM - TOP) * notes.length;
+  if (prev != null && Math.abs(pos - (prev + 0.5)) < 0.65) return prev; // hysteresis
+  return Math.max(0, Math.min(notes.length - 1, Math.floor(pos)));
+}
+
+// ---------- audio ----------
+let ctx, master, analyser, wave, delayIn, reverbIn;
+function initAudio() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  ctx = new AC({ latencyHint: 'interactive' });
+  master = ctx.createGain(); master.gain.value = 0.8;
+  const comp = ctx.createDynamicsCompressor();
+  analyser = ctx.createAnalyser(); analyser.fftSize = 512;
+  wave = new Uint8Array(analyser.fftSize);
+  master.connect(comp); comp.connect(analyser); analyser.connect(ctx.destination);
+
+  // long synthetic reverb tail
+  const conv = ctx.createConvolver(), n = Math.floor(ctx.sampleRate * 4);
+  const buf = ctx.createBuffer(2, n, ctx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2.6);
+  }
+  conv.buffer = buf;
+  reverbIn = ctx.createGain(); reverbIn.gain.value = 0.5;
+  reverbIn.connect(conv); conv.connect(master);
+  // echo feeding the reverb
+  delayIn = ctx.createGain();
+  const delay = ctx.createDelay(1.5), fb = ctx.createGain(), dOut = ctx.createGain();
+  delay.delayTime.value = 0.42; fb.gain.value = 0.42; dOut.gain.value = 0.3;
+  delayIn.connect(delay); delay.connect(fb); fb.connect(delay);
+  delay.connect(dOut); dOut.connect(master); delay.connect(reverbIn);
+}
+class Voice {
+  constructor() {
+    const osc = () => ctx.createOscillator(), gain = v => { const n = ctx.createGain(); n.gain.value = v; return n; };
+    this.o1 = osc(); this.o2 = osc(); this.sub = osc(); this.shim = osc(); this.lfo = osc();
+    this.o2.detune.value = 9; this.sub.type = 'sine'; this.shim.type = 'sine'; this.lfo.frequency.value = 5.2;
+    this.subG = gain(0.45); this.shimG = gain(0); this.vib = gain(0);
+    this.filter = ctx.createBiquadFilter(); this.filter.type = 'lowpass'; this.filter.Q.value = 1.2;
+    this.amp = gain(0); this.send = gain(0.5);
+    this.pan = ctx.createStereoPanner ? ctx.createStereoPanner() : gain(1);
+    this.o1.connect(this.filter); this.o2.connect(this.filter);
+    this.sub.connect(this.subG); this.subG.connect(this.filter);
+    this.shim.connect(this.shimG); this.shimG.connect(this.amp);
+    this.lfo.connect(this.vib); this.vib.connect(this.o1.detune); this.vib.connect(this.o2.detune); this.vib.connect(this.shim.detune);
+    this.filter.connect(this.amp); this.amp.connect(this.pan);
+    this.pan.connect(master); this.pan.connect(this.send);
+    this.send.connect(delayIn); this.send.connect(reverbIn);
+    for (const o of [this.o1, this.o2, this.sub, this.shim, this.lfo]) o.start();
+    this.applySound();
+  }
+  applySound() { const s = SOUNDS[soundIdx]; this.o1.type = s.t1; this.o2.type = s.t2; }
+  hz(hz, glide) {
+    const t = ctx.currentTime, set = (p, v) => glide ? p.setTargetAtTime(v, t, glide) : p.setValueAtTime(v, t);
+    set(this.o1.frequency, hz); set(this.o2.frequency, hz); set(this.sub.frequency, hz / 2); set(this.shim.frequency, hz * 2);
+  }
+  on(midi, level = 0.2) {
+    const s = SOUNDS[soundIdx], t = ctx.currentTime;
+    this.hz(midiHz(midi + s.octave), 0);
+    this.amp.gain.cancelScheduledValues(t); this.amp.gain.setTargetAtTime(level, t, s.attack);
+  }
+  move(midi) { const s = SOUNDS[soundIdx]; this.hz(midiHz(midi + s.octave), s.glide); }
+  off() {
+    const t = ctx.currentTime;
+    this.amp.gain.cancelScheduledValues(t); this.amp.gain.setTargetAtTime(0, t, SOUNDS[soundIdx].release / 3);
+  }
+  // continuous controls, all 0..1 (pan is -1..1)
+  shape({ bright, space, shimmer, pan }) {
+    const t = ctx.currentTime, k = 0.04;
+    this.filter.frequency.setTargetAtTime(250 * Math.pow(2, bright * 5), t, k);
+    this.send.gain.setTargetAtTime(0.15 + space * 0.85, t, k);
+    this.shimG.gain.setTargetAtTime(shimmer * 0.5, t, k);
+    this.vib.gain.setTargetAtTime(shimmer * 22, t, k);
+    if (this.pan.pan) this.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), t, k);
+  }
+}
+
+// one voice per hand + one for screen taps
+const mkHand = octave => ({ voice: null, down: false, idx: null, octave, seen: 0, vis: 0, x: 0, y: 0, pts: null,
+  size: 0.1, dims: { bright: 0.5, space: 0.5, shimmer: 0, pan: 0 } });
+const hands = { Right: mkHand(0), Left: mkHand(-12) };
+const HAND_KEYS = ['Right', 'Left'];
+let tapVoice;
+const tap = { down: false, idx: null };
+
+// ---------- WebGL orb ----------
+// 26 segments per hand: the 21 skeleton bones plus a few across the palm so it reads as a solid shape.
+const SEGS = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],
+              [13,17],[17,18],[18,19],[19,20],[0,17],[0,9],[0,13],[1,5],[2,5],[1,9]];
+const NSEG = SEGS.length;
+const gl = glc.getContext('webgl2', { antialias: false, alpha: false });
+const FRAG = `#version 300 es
+precision highp float;
+uniform vec2 uRes; uniform float uTime, uLevel;
+uniform vec4 uSeg[${NSEG * 2}];
+uniform vec3 uHand[2];          // palm size, visibility, protrusion
+uniform vec3 uColA, uColB;
+uniform vec4 uRip[4];           // x, y, age, amplitude
+out vec4 o;
+float sdSeg(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a, ba = b - a;
+  return length(pa - ba * clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0., 1.));
+}
+// soft height field of one hand: smooth union of fat capsules along the bones
+float handH(vec2 p, int k) {
+  vec3 hd = uHand[k];
+  if (hd.y < 0.01) return 0.;
+  float acc = 0.;
+  for (int i = 0; i < ${NSEG}; i++) { vec4 s = uSeg[k * ${NSEG} + i]; acc += exp(-22. * sdSeg(p, s.xy, s.zw) / hd.x); }
+  float d = -log(max(acc, 1e-9)) / 22.;
+  return (1. - smoothstep(0.0, 0.25, d)) * hd.y;
+}
+void main() {
+  float m = min(uRes.x, uRes.y);
+  vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / m;
+  float h0 = handH(p, 0), h1 = handH(p, 1);
+  float mask = max(h0, h1);
+  float hgt = h0 * uHand[0].z + h1 * uHand[1].z;
+  for (int i = 0; i < 4; i++) {
+    vec4 r = uRip[i];
+    float d = length(p - r.xy) - r.z * 0.55;
+    hgt += sin(d * 38.) * exp(-r.z * 2.2) * smoothstep(0.22, 0., abs(d)) * r.w * 0.14;
+  }
+  // fake 3D: light the height field as if the hand pushes the colour out towards the viewer
+  vec2 gr = vec2(dFdx(hgt), dFdy(hgt)) * m;
+  vec3 n = normalize(vec3(-gr * 0.16, 1.));
+  vec3 L = normalize(vec3(-0.5, 0.65, 0.6));
+  float diff = dot(n, L) - L.z;
+  float spec = pow(max(dot(reflect(-L, n), vec3(0., 0., 1.)), 0.), 22.) * step(0.001, length(gr));
+
+  // the orb: saturated ring, lighter core, soft edge; two colours swirl through it
+  float r = length(p);
+  float swirl = 0.5 + 0.5 * sin(p.x * 3.2 + uTime * 0.31 + 1.6 * sin(p.y * 3.7 - uTime * 0.23) + atan(p.y, p.x));
+  vec3 base = mix(uColA, uColB, smoothstep(0.15, 0.85, swirl));
+  float R = 0.43 + 0.07 * uLevel + 0.008 * sin(uTime * 0.8 + atan(p.y, p.x) * 3.);
+  float a = smoothstep(R * 1.22, R * 0.6, r);
+  base = mix(mix(base, vec3(1.), 0.42), base, smoothstep(0., R * 0.75, r));
+  a = max(a, mask * 0.88);
+
+  vec3 col = base * max(1. + diff * 1.3, 0.62) + spec * 0.4;
+  col = mix(col, col * 1.08 + 0.05, mask);          // raised areas catch a bit more light
+  o = vec4(mix(vec3(1.), col, a), 1.);
+}`;
+let prog, U = {};
+function initGL() {
+  if (!gl) return;
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+  prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, `#version 300 es
+    in vec2 a; void main(){ gl_Position = vec4(a, 0., 1.); }`));
+  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FRAG));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  gl.useProgram(prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'a');
+  gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  for (const n of ['uRes', 'uTime', 'uLevel', 'uSeg', 'uHand', 'uColA', 'uColB', 'uRip']) U[n] = gl.getUniformLocation(prog, n);
+}
+
+let W = 0, H = 0, DPR = 1, GLS = 1;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  // the orb is soft, so it doesn't need full resolution; the phone keeps its GPU for hand tracking
+  GLS = role === 'cam' ? 0.6 : Math.min(DPR, 1.5);
+  W = innerWidth; H = innerHeight;
+  ui.width = W * DPR; ui.height = H * DPR; g.setTransform(DPR, 0, 0, DPR, 0, 0);
+  glc.width = Math.round(W * GLS); glc.height = Math.round(H * GLS);
+  gl?.viewport(0, 0, glc.width, glc.height);
+}
+addEventListener('resize', resize);
+
+function hsl(h, s, l) { // -> [r,g,b] 0..1
+  const f = n => { const k = (n + h / 30) % 12, a = s * Math.min(l, 1 - l); return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+  return [f(0), f(8), f(4)];
+}
+const colA = [0.19, 0.38, 1], colB = [0.5, 0.3, 1];
+const segBuf = new Float32Array(NSEG * 2 * 4), handBuf = new Float32Array(6), ripBuf = new Float32Array(16);
+const ripples = []; // {x, y, t0, amp} in shader coords
+let level = 0;
+const toGL = (x, y) => { const m = Math.min(W, H); return [(x - W / 2) / m, -(y - H / 2) / m]; };
+function ripple(x, y, amp = 1) {
+  const [gx, gy] = toGL(x, y);
+  ripples.push({ x: gx, y: gy, t0: performance.now(), amp });
+  if (ripples.length > 4) ripples.shift();
+}
+
+function frame(now) {
+  const t = now / 1000, m = Math.min(W, H);
+  // audio level -> orb size
+  if (analyser) {
+    analyser.getByteTimeDomainData(wave);
+    let s = 0; for (let i = 0; i < wave.length; i++) { const v = (wave[i] - 128) / 128; s += v * v; }
+    level = lerp(level, clamp01(Math.sqrt(s / wave.length) * 4), 0.2);
+  }
+  // colours: each hand tints one of the two orb colours with its current note; idle colours drift slowly
+  const tgt = [hsl((225 + t * 4) % 360, 0.95, 0.56), hsl((285 + t * 4) % 360, 0.9, 0.6)];
+  HAND_KEYS.forEach((k, i) => { const st = hands[k]; if (st.down) tgt[i] = hsl(noteHue(notes[st.idx]), 0.95, 0.56); });
+  if (tap.down) tgt[0] = hsl(noteHue(notes[tap.idx]), 0.95, 0.56);
+  for (let i = 0; i < 3; i++) { colA[i] = lerp(colA[i], tgt[0][i], 0.08); colB[i] = lerp(colB[i], tgt[1][i], 0.08); }
+
+  HAND_KEYS.forEach((k, hi) => {
+    const st = hands[k];
+    st.vis = lerp(st.vis, now - st.seen < 250 ? 1 : 0, 0.15);
+    if (st.pts) SEGS.forEach(([a, b], i) => {
+      const o = (hi * NSEG + i) * 4, pa = toGL(st.pts[a].x, st.pts[a].y), pb = toGL(st.pts[b].x, st.pts[b].y);
+      segBuf[o] = pa[0]; segBuf[o + 1] = pa[1]; segBuf[o + 2] = pb[0]; segBuf[o + 3] = pb[1];
+    });
+    handBuf[hi * 3] = Math.max(st.size / m, 0.02);
+    handBuf[hi * 3 + 1] = st.pts ? st.vis : 0;
+    handBuf[hi * 3 + 2] = 0.55 + (1 - st.dims.space) * 0.9 + (st.down ? 0.35 : 0); // closer / pinching = pushes out further
+  });
+  ripBuf.fill(0);
+  ripples.forEach((r, i) => ripBuf.set([r.x, r.y, (now - r.t0) / 1000, r.amp], i * 4));
+
+  if (prog) {
+    gl.uniform2f(U.uRes, glc.width, glc.height); gl.uniform1f(U.uTime, t); gl.uniform1f(U.uLevel, level);
+    gl.uniform4fv(U.uSeg, segBuf); gl.uniform3fv(U.uHand, handBuf); gl.uniform4fv(U.uRip, ripBuf);
+    gl.uniform3fv(U.uColA, colA); gl.uniform3fv(U.uColB, colB);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  drawUI();
+  requestAnimationFrame(frame);
+}
+
+function drawUI() {
+  g.clearRect(0, 0, W, H);
+  g.textBaseline = 'middle';
+  HAND_KEYS.forEach((k, hi) => {
+    const st = hands[k];
+    if (st.down) {
+      g.font = '600 22px system-ui, sans-serif'; g.fillStyle = 'rgba(255,255,255,.95)';
+      g.shadowColor = 'rgba(0,0,40,.35)'; g.shadowBlur = 8;
+      g.fillText(noteName(notes[st.idx] + st.octave + SOUNDS[soundIdx].octave), st.x + 20, st.y - 24);
+      g.shadowBlur = 0;
+    }
+    if (!showStats || st.vis < 0.5) return;
+    // per-hand control meters
+    const rows = [['pitch', 1 - clamp01((st.y / H - TOP) / (BOTTOM - TOP))], ['bright', st.dims.bright],
+                  ['space', st.dims.space], ['shimmer', st.dims.shimmer], ['pan', (st.dims.pan + 1) / 2]];
+    const x0 = hi === 0 ? W - 118 : 10, y0 = H - 150;
+    g.font = '10px ui-monospace, Menlo, monospace';
+    g.fillStyle = 'rgba(255,255,255,.6)'; g.fillRect(x0 - 4, y0 - 20, 112, 96);
+    g.fillStyle = '#334'; g.fillText(k + ' hand', x0, y0 - 10);
+    rows.forEach(([name, v], i) => {
+      const y = y0 + 6 + i * 14;
+      g.fillStyle = '#556'; g.fillText(name, x0, y);
+      g.fillStyle = 'rgba(40,40,80,.15)'; g.fillRect(x0 + 48, y - 3, 56, 6);
+      g.fillStyle = '#3060ff'; g.fillRect(x0 + 48, y - 3, 56 * clamp01(v), 6);
+    });
+  });
+}
+
+// ---------- tracking -> sound ----------
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+// res: MediaPipe HandLandmarkerResult. Exposed on window so it can be driven with fake data in tests.
+function processResults(res, srcW, srcH) {
+  const now = performance.now();
+  const vw = srcW || video.videoWidth || 640, vh = srcH || video.videoHeight || 480;
+  const s = Math.max(W / vw, H / vh), dw = vw * s, dh = vh * s, dx = (W - dw) / 2, dy = (H - dh) / 2;
+  const used = new Set();
+  const lms = res.landmarks || [];
+  for (let i = 0; i < lms.length && i < 2; i++) {
+    // The image is mirrored for display, so MediaPipe's "Left" is the user's right hand.
+    let key = res.handedness?.[i]?.[0]?.categoryName === 'Left' ? 'Right' : 'Left';
+    if (used.has(key)) key = key === 'Left' ? 'Right' : 'Left';
+    used.add(key);
+    const pts = lms[i].map(p => ({ x: dx + (1 - p.x) * dw, y: dy + p.y * dh }));
+    const st = hands[key];
+    const palm = dist(pts[0], pts[9]) || 1;
+    const pinch = dist(pts[4], pts[8]) / palm;
+    st.pts = pts; st.size = palm; st.seen = now;
+    st.x = (pts[4].x + pts[8].x) / 2; st.y = (pts[4].y + pts[8].y) / 2;
+
+    // continuous dimensions
+    const open = (dist(pts[12], pts[0]) + dist(pts[16], pts[0]) + dist(pts[20], pts[0])) / 3 / palm; // ~1 fist, ~1.9 open
+    const tilt = Math.abs(Math.atan2(pts[9].x - pts[0].x, pts[0].y - pts[9].y));                    // 0 = upright
+    const near = clamp01((palm / Math.min(W, H) - 0.08) / 0.25);
+    const d = st.dims, k = 0.35;
+    d.bright = lerp(d.bright, clamp01((open - 1.0) / 0.8), k);
+    d.space = lerp(d.space, 1 - near, k);
+    d.shimmer = lerp(d.shimmer, clamp01((tilt - 0.25) / 0.9), k);
+    d.pan = (st.x / W) * 2 - 1;
+    st.voice?.shape(d);
+
+    if (!st.down && pinch < PINCH_ON) {
+      st.down = true;
+      st.idx = noteIndexAt(st.y / H, null);
+      st.voice?.on(notes[st.idx] + st.octave);
+      ripple(st.x, st.y);
+    } else if (st.down && pinch > PINCH_OFF) {
+      st.down = false; st.voice?.off();
+    } else if (st.down) {
+      const idx = noteIndexAt(st.y / H, st.idx);
+      if (idx !== st.idx) { st.idx = idx; st.voice?.move(notes[idx] + st.octave); ripple(st.x, st.y, 0.6); }
+    }
+  }
+  for (const st of Object.values(hands)) { // release voices whose hand disappeared
+    if (st.down && now - st.seen > 250) { st.down = false; st.voice?.off(); }
+  }
+}
+window.processResults = processResults;
+
+// ---------- networking (WebRTC data channels via PeerJS; no server of our own) ----------
+// The camera is the hub with a well-known id derived from the room; any number of screens connect to it.
+let peer, hub, conns = [], seq = 0, lastSeq = -1, retryTimer;
+const net = { status: 'offline', rtt: null, remote: null, lastRx: 0 };
+function loadPeerJS() {
+  return new Promise((ok, err) => {
+    const el = document.createElement('script');
+    el.src = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
+    el.onload = ok; el.onerror = () => err(new Error('Could not load the networking library.'));
+    document.head.append(el);
+  });
+}
+function peerOpts() { // ?peer=host:port points at a self-hosted PeerJS server instead of the public one
+  const p = Q.get('peer'); if (!p) return {};
+  const [host, port] = p.split(':'), local = host === 'localhost' || host === '127.0.0.1';
+  return { host, port: +port || (local ? 9000 : 443), path: '/', secure: !local };
+}
+function initCamNet() {
+  net.status = 'connecting…';
+  peer = new Peer(HUB_ID, peerOpts());
+  peer.on('open', () => { net.status = 'ready'; });
+  peer.on('connection', c => {
+    const drop = () => { conns = conns.filter(x => x !== c); };
+    c.on('open', () => { conns.push(c); c.send(configMsg()); });
+    c.on('data', d => { if (d?.t === 'p') c.send({ t: 'q', ts: d.ts }); });
+    c.on('close', drop); c.on('error', drop);
+  });
+  peer.on('disconnected', () => { net.status = 'reconnecting…'; if (!peer.destroyed) peer.reconnect(); });
+  peer.on('error', e => {
+    net.status = e.type === 'unavailable-id' ? `room "${ROOM}" already has a camera` : 'error: ' + e.type;
+    if (['unavailable-id', 'network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) {
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => { peer.destroy(); conns = []; initCamNet(); }, 3000);
+    }
+  });
+}
+function broadcast(res) {
+  if (!conns.length) return;
+  const r = v => Math.round(v * 1e4) / 1e4;
+  const msg = { t: 'h', n: seq++, vw: video.videoWidth, vh: video.videoHeight,
+    l: (res.landmarks || []).map(lm => lm.flatMap(p => [r(p.x), r(p.y)])),
+    h: (res.handedness || []).map(h => h[0]?.categoryName),
+    fps: Math.round(stat.fps), inf: r(stat.infer), age: stat.age == null ? null : Math.round(stat.age) };
+  for (const c of conns) if (c.open) c.send(msg);
+}
+const configMsg = () => ({ t: 'c', s: soundIdx, c: scaleIdx });
+function sendConfig() { for (const c of conns) if (c.open) c.send(configMsg()); }
+
+function initViewNet() {
+  net.status = 'connecting…';
+  peer = new Peer(peerOpts());
+  peer.on('open', connectHub);
+  peer.on('disconnected', () => { if (!peer.destroyed) peer.reconnect(); });
+  peer.on('error', e => {
+    if (e.type === 'peer-unavailable') { net.status = 'waiting for camera…'; retry(1500); }
+    else { net.status = 'error: ' + e.type; retry(3000); }
+  });
+  setInterval(() => { if (hub?.open) hub.send({ t: 'p', ts: performance.now() }); }, 1000);
+}
+function retry(ms) { clearTimeout(retryTimer); retryTimer = setTimeout(connectHub, ms); }
+function connectHub() {
+  if (hub?.open) return;
+  if (peer.destroyed) { initViewNet(); return; }
+  if (peer.disconnected) { peer.reconnect(); retry(1500); return; }
+  try { hub?.close(); } catch (e) {}
+  const c = hub = peer.connect(HUB_ID, { serialization: 'json' });
+  net.status = 'looking for camera…';
+  c.on('open', () => { net.status = 'connected'; lastSeq = -1; });
+  c.on('data', onHubData);
+  c.on('close', () => { if (hub === c) { net.status = 'camera disconnected'; hub = null; retry(1000); } });
+  retry(6000); // if nothing opens, try again
+}
+function onHubData(d) {
+  if (!d) return;
+  if (d.t === 'h') {
+    if (d.n <= lastSeq && lastSeq - d.n < 1000) return; // stale packet that arrived out of order
+    lastSeq = d.n; net.lastRx = performance.now(); net.remote = d;
+    processResults({
+      landmarks: d.l.map(a => { const pts = []; for (let i = 0; i < a.length; i += 2) pts.push({ x: a[i], y: a[i + 1] }); return pts; }),
+      handedness: d.h.map(n => [{ categoryName: n }]),
+    }, d.vw, d.vh);
+  } else if (d.t === 'c') { setSound(d.s); setScale(d.c); }
+  else if (d.t === 'q') net.rtt = ema(net.rtt, performance.now() - d.ts, 0.3);
+}
+
+// ---------- latency stats ----------
+const stat = { fps: 0, infer: 0, age: null, frames: 0, t0: performance.now(), delegate: '-' };
+const ema = (old, v, k = 0.1) => old ? old + (v - old) * k : v;
+function updateHud() {
+  const base = (ctx?.baseLatency || 0) * 1000;
+  const out = ctx?.outputLatency != null ? ctx.outputLatency * 1000 : null;
+  const audio = out != null ? Math.max(out, base) : base;
+  const audioLine = `audio out  ${audio.toFixed(0)} ms${out == null ? ' (buffer only)' : ''} · ` +
+    `${ctx ? (ctx.state === 'running' ? 'on' : 'BLOCKED – tap the screen') : 'off'} · level ${(level * 100).toFixed(0)}%\n`;
+  if (role === 'view') {
+    const r = net.remote, live = r && performance.now() - net.lastRx < 1000;
+    const hop = net.rtt != null ? net.rtt / 2 : null;
+    const pipe = r ? (r.age != null ? r.age : r.inf + (r.fps ? 500 / r.fps : 0)) : 0;
+    hud.textContent =
+      `room       ${ROOM} · ${net.status}\n` +
+      `camera     ${live ? `${r.fps} fps · inference ${r.inf.toFixed(0)} ms · frame age ${r.age ?? 'n/a'}` : 'no data'}\n` +
+      `network    ${hop != null ? hop.toFixed(0) + ' ms one way' : '–'}\n` + audioLine +
+      `≈ total    ${live && hop != null ? (pipe + hop + audio).toFixed(0) + ' ms' + (r.age == null ? ' + camera' : '') : '–'}`;
+    return;
+  }
+  const frameMs = stat.fps ? 1000 / stat.fps : 0;
+  const pipeline = stat.age != null ? stat.age : stat.infer + frameMs / 2;
+  let txt =
+    `camera     ${video.videoWidth}x${video.videoHeight} @ ${stat.fps.toFixed(0)} fps\n` +
+    `inference  ${stat.infer.toFixed(1)} ms (${stat.delegate})\n` +
+    `frame age  ${stat.age != null ? stat.age.toFixed(0) + ' ms' : 'n/a'}\n`;
+  if (role === 'cam') {
+    txt += `room       ${ROOM} · ${conns.length ? conns.length + ' screen' + (conns.length > 1 ? 's' : '') + ' connected' : net.status + ', no screens yet'}\n` +
+           `view link  ${linkFor('view').replace(/^https?:\/\//, '')}`;
+  } else {
+    txt += audioLine + `≈ total    ${(pipeline + audio).toFixed(0)} ms${stat.age == null ? ' + camera' : ''}`;
+  }
+  hud.textContent = txt;
+}
+setInterval(updateHud, 250);
+
+// ---------- camera loop ----------
+let landmarker;
+function onFrame(now, meta) {
+  if (video.readyState >= 2 && landmarker) {
+    const t = performance.now();
+    const res = landmarker.detectForVideo(video, t);
+    const t1 = performance.now();
+    handleLocal(res);
+    stat.infer = ema(stat.infer, t1 - t);
+    if (meta?.captureTime) stat.age = ema(stat.age, t1 - meta.captureTime);
+    stat.frames++;
+    if (t1 - stat.t0 > 500) { stat.fps = stat.frames * 1000 / (t1 - stat.t0); stat.frames = 0; stat.t0 = t1; }
+  }
+  schedule();
+}
+function handleLocal(res) { processResults(res); if (role === 'cam') broadcast(res); }
+window.handleLocal = handleLocal;
+function schedule() {
+  if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(onFrame);
+  else requestAnimationFrame(t => onFrame(t, null));
+}
+
+async function createLandmarker() {
+  const { HandLandmarker, FilesetResolver } = await import(`${MP_URL}/vision_bundle.mjs`);
+  const fileset = await FilesetResolver.forVisionTasks(`${MP_URL}/wasm`);
+  const opts = d => ({
+    baseOptions: { modelAssetPath: MODEL_URL, delegate: d },
+    runningMode: 'VIDEO', numHands: 2,
+    minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5,
+  });
+  try { landmarker = await HandLandmarker.createFromOptions(fileset, opts('GPU')); stat.delegate = 'GPU'; }
+  catch (e) { landmarker = await HandLandmarker.createFromOptions(fileset, opts('CPU')); stat.delegate = 'CPU'; }
+}
+
+async function start(chosen) {
+  const msg = $('msg'), btns = document.querySelectorAll('.go');
+  btns.forEach(b => b.disabled = true);
+  try {
+    role = chosen;
+    history.replaceState(null, '', `?role=${role}&room=${ROOM}${Q.get('peer') ? '&peer=' + Q.get('peer') : ''}`);
+    resize();
+    if (role !== 'cam' && !ctx) { // sound lives on the screen; audio must be created inside the tap for iOS
+      initAudio(); await ctx.resume();
+      hands.Left.voice = new Voice(); hands.Right.voice = new Voice(); tapVoice = new Voice();
+      tapVoice.shape({ bright: 0.7, space: 0.6, shimmer: 0.1, pan: 0 });
+    }
+    if (role !== 'view') {
+      msg.textContent = 'Requesting camera…';
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera needs HTTPS (or localhost).');
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } },
+      });
+      video.srcObject = stream; await video.play();
+      msg.textContent = 'Loading hand model (~8 MB)…';
+      await createLandmarker();
+    }
+    if (role !== 'solo') {
+      msg.textContent = 'Connecting…';
+      await loadPeerJS();
+      role === 'cam' ? initCamNet() : initViewNet();
+    }
+    $('start').classList.add('hidden');
+    if (role !== 'view') schedule();
+    keepAwake();
+  } catch (e) {
+    console.error(e);
+    msg.textContent = 'Error: ' + (e.message || e);
+    btns.forEach(b => b.disabled = false);
+  }
+}
+function keepAwake() { navigator.wakeLock?.request('screen').catch(() => {}); }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && role) keepAwake(); });
+document.querySelectorAll('.go').forEach(b => {
+  if (role && b.dataset.role !== role) b.classList.add('hidden'); // a role link shows just its own button
+  b.onclick = () => start(b.dataset.role);
+});
+$('room').textContent = 'Room: ' + ROOM;
+
+// ---------- controls ----------
+function setSound(i) {
+  soundIdx = i % SOUNDS.length;
+  $('soundBtn').textContent = 'Sound: ' + SOUNDS[soundIdx].name;
+  for (const v of [hands.Left.voice, hands.Right.voice, tapVoice]) v?.applySound();
+  for (const st of Object.values(hands)) if (st.down) st.voice?.move(notes[st.idx] + st.octave);
+}
+function setScale(i) {
+  if (i % SCALES.length === scaleIdx) return;
+  scaleIdx = i % SCALES.length;
+  $('scaleBtn').textContent = 'Scale: ' + SCALES[scaleIdx].name;
+  buildNotes();
+  for (const st of Object.values(hands)) { if (st.down) { st.down = false; st.voice?.off(); } }
+}
+// on the phone these buttons also drive every connected screen
+$('soundBtn').onclick = () => { setSound(soundIdx + 1); sendConfig(); };
+$('scaleBtn').onclick = () => { setScale(scaleIdx + 1); sendConfig(); };
+$('statsBtn').onclick = () => {
+  showStats = !showStats;
+  $('statsBtn').textContent = 'Stats: ' + (showStats ? 'on' : 'off');
+  hud.classList.toggle('hidden', !showStats);
+};
+
+// tap the screen = play directly (touch-latency baseline)
+ui.addEventListener('pointerdown', e => {
+  if (!tapVoice) return;
+  if (ctx.state !== 'running') ctx.resume(); // browsers can suspend audio; any tap brings it back
+  tap.down = true; tap.idx = noteIndexAt(e.clientY / H, null);
+  tapVoice.on(notes[tap.idx]);
+  ripple(e.clientX, e.clientY);
+});
+ui.addEventListener('pointermove', e => {
+  if (!tap.down) return;
+  const idx = noteIndexAt(e.clientY / H, tap.idx);
+  if (idx !== tap.idx) { tap.idx = idx; tapVoice.move(notes[idx]); ripple(e.clientX, e.clientY, 0.6); }
+});
+for (const ev of ['pointerup', 'pointercancel', 'pointerleave'])
+  ui.addEventListener(ev, () => { if (tap.down) { tap.down = false; tapVoice.off(); } });
+
+try { initGL(); } catch (e) { console.error(e); $('msg').textContent = 'Graphics error: ' + e.message; }
+resize();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
