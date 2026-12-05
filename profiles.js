@@ -17,7 +17,7 @@ const S = {
 
 export const PROFILES = [
   {
-    id: 'takemitsu', look: 'ink', name: 'Takemitsu', kind: 'orchestra',
+    id: 'takemitsu', look: 'stream', name: 'Takemitsu', kind: 'orchestra',
     blurb: 'Rain, gardens, silence. Quartal clusters, muted colours, nothing hurried.',
     scales: [{ name: 'Octatonic', steps: S.octatonic }, { name: 'Whole tone', steps: S.wholeTone }, { name: 'In (Japanese)', steps: S.inScale }],
     base: 50, octaves: 3, root: 2,

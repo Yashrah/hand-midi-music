@@ -11,6 +11,13 @@ export const LOOKS = [
   { id: 'ink', name: 'Ink', blend: 1, bg: [0.93, 0.90, 0.84], pig: [[0.05, 0.05, 0.09], [0.04, 0.17, 0.22]],
     flow: 2.0, flowScale: 2.2, persist: 0.6, smear: 0.6, soft: 1.1, ghost: 0.3, zoom: 0, swirl: 0, deposit: 1.4,
     bristle: 0.25, grain: 0.7, vig: 0.25, relief: 0, contrast: 0, scan: 0, pulse: 0, gain: 3.0 },
+  // nature looks respond to the music (see mood in index.html): bg -> bgHigh with register, stream speed and
+  // flow with how much is sounding, pigment from `palette` by pitch (low -> high), rain when a hand waves.
+  { id: 'stream', name: 'Stream', blend: 0, bg: [0.01, 0.05, 0.07], bgHigh: [0.10, 0.19, 0.20], nature: true, rain: true,
+    palette: [[0.10, 0.45, 0.28], [0.20, 0.65, 0.55], [0.95, 0.60, 0.18], [1.0, 0.72, 0.80]], // moss, water, amber leaf, blossom
+    stream: 0.22, ambient: 0.5, ambCol: [0.55, 0.80, 0.82],
+    flow: 0.8, flowScale: 2.5, persist: 0.75, smear: 0.5, soft: 1.0, ghost: 0, zoom: 0, swirl: 0, deposit: 2.2,
+    bristle: 0.15, grain: 0.35, vig: 0.45, relief: 0.35, contrast: 0, scan: 0, pulse: 0, gain: 1.1 },
   { id: 'oil', name: 'Oil', blend: 0, bg: [0.07, 0.045, 0.035],
     flow: 0.35, flowScale: 3, persist: 0.9, smear: 1.0, soft: 0.9, ghost: 0, zoom: 0, swirl: 0, deposit: 2.2,
     bristle: 0.9, grain: 0.3, vig: 0.5, relief: 0.45, contrast: 0, scan: 0, pulse: 0, gain: 1.0 },
@@ -63,7 +70,8 @@ uniform vec3 uCol[2];
 uniform vec4 uRip[4];             // x, y, age, amplitude
 uniform vec4 uSeat[16];           // x, y, activity, radius
 uniform vec3 uSeatCol[16];
-uniform float uFlow, uFlowScale, uDecay, uSmear, uSoft, uGhost, uZoom, uSwirl, uDeposit, uBristle;
+uniform float uFlow, uFlowScale, uDecay, uSmear, uSoft, uGhost, uZoom, uSwirl, uDeposit, uBristle, uStream, uAmbient;
+uniform vec3 uAmbCol;
 out vec4 o;
 ${NOISE}
 float sdSeg(vec2 p, vec2 a, vec2 b) {
@@ -95,6 +103,12 @@ void main() {
   vec2 v = curl(p * uFlowScale + vec2(0., uTime * 0.05)) * uFlow * 0.02;
   v += (uVel[0] * h0 + uVel[1] * h1) * uSmear;
   v += vec2(-p.y, p.x) * uSwirl;
+  float hm = max(h0, h1);
+  if (uStream > 0.001) { // a current that meanders across the screen and parts around the hands like stones
+    vec2 dir = normalize(vec2(1., 0.25 * sin(p.x * 2.5 + uTime * 0.15) + 0.15 * sin(p.y * 4. - uTime * 0.1)));
+    vec2 gh = vec2(dFdx(hm), dFdy(hm)) * m;
+    v += dir * uStream * (1. - 0.85 * hm) + vec2(-gh.y, gh.x) * sign(dot(gh, vec2(-dir.y, dir.x))) * uStream * 0.12;
+  }
   vec2 q = (p - v * uDt) * (1. - uZoom * uDt);
   vec4 c = texture(uPrev, q * m / uRes + 0.5) * uDecay;
   // hands lay down pigment; more when they move or play
@@ -106,6 +120,11 @@ void main() {
       float hg = handH((p - uCtr[k]) / 3. + uCtr[k], k, uSoft * 0.6);
       c = over(c, uCol[k], hg * e * uGhost * 0.5 * uDt);
     }
+  }
+  if (uAmbient > 0.001) { // thin threads of light riding the current
+    vec2 w = p + curl(p * 1.3 + uTime * 0.03) * 0.03;
+    float th = smoothstep(0.62, 0.9, noise(vec2(w.x * 1.6 - uTime * uStream * 1.5, w.y * 34.))) * smoothstep(0.3, 0.7, noise(w * 3. + uTime * 0.1));
+    c = over(c, uAmbCol, th * uAmbient * (1. - hm) * uDt);
   }
   vec3 both = (uCol[0] + uCol[1]) * 0.5;
   for (int i = 0; i < 4; i++) {
@@ -205,6 +224,7 @@ export function createPainter(gl, NSEG) {
       gl.uniform1f(u.uFlow, L.flow); gl.uniform1f(u.uFlowScale, L.flowScale); gl.uniform1f(u.uSmear, L.smear);
       gl.uniform1f(u.uSoft, L.soft); gl.uniform1f(u.uGhost, L.ghost); gl.uniform1f(u.uZoom, L.zoom + L.pulse * s.pulse * 2.5);
       gl.uniform1f(u.uSwirl, L.swirl); gl.uniform1f(u.uDeposit, L.deposit); gl.uniform1f(u.uBristle, L.bristle);
+      gl.uniform1f(u.uStream, L.stream || 0); gl.uniform1f(u.uAmbient, L.ambient || 0); gl.uniform3fv(u.uAmbCol, L.ambCol || [0, 0, 0]);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       cur = dst;
       gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, s.w, s.h);

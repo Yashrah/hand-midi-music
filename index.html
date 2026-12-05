@@ -335,6 +335,25 @@ const velBuf = new Float32Array(4), ctrBuf = new Float32Array(4), colBuf = new F
 const seatBuf = new Float32Array(64), seatColBuf = new Float32Array(48), seatAct = {};
 const SEAT_KEYS = Object.keys(SEATS);
 let lastFrame = 0, pulse = 0;
+// mood: what the player is making right now, smoothed. register 0 (low) .. 1 (high), energy 0 (silence) .. 1 (full)
+const mood = { register: 0.5, energy: 0 };
+const mix3 = (a, b, k) => [lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k)];
+const paletteAt = (pal, x) => { const f = clamp01(x) * (pal.length - 1), i = Math.min(pal.length - 2, Math.floor(f)); return mix3(pal[i], pal[i + 1], f - i); };
+const handReg = st => st.idx != null ? st.idx / Math.max(1, notes.length - 1) : 0.5;
+function updateMood(dt) {
+  const down = HAND_KEYS.map(k => hands[k]).filter(st => st.down);
+  if (down.length) mood.register = lerp(mood.register, down.reduce((s, st) => s + handReg(st), 0) / down.length, Math.min(1, dt * 1.5));
+  const sounding = SEAT_KEYS.reduce((s, i) => s + (seatAct[i] || 0), 0);
+  mood.energy = lerp(mood.energy, clamp01(down.length * 0.3 + sounding * 0.15), Math.min(1, dt * (down.length ? 1.2 : 0.4)));
+}
+// a nature look bends with the mood: still, deep water in silence; a quick bright stream when a lot is sounding
+function natureLook(L, dt, now) {
+  updateMood(dt);
+  const waveAmt = Math.max(...HAND_KEYS.map(k => now - hands[k].seen < 250 ? hands[k].g.wave : 0));
+  if (L.rain && waveAmt > 0.3 && Math.random() < dt * 9 * waveAmt) ripple(Math.random() * W, Math.random() * H, 0.5);
+  return { ...L, bg: mix3(L.bg, L.bgHigh, mood.register * (0.35 + 0.65 * mood.energy)), stream: L.stream * (0.3 + 1.7 * mood.energy),
+    flow: L.flow * (0.5 + 1.5 * mood.energy), ambient: L.ambient * (0.5 + mood.energy) };
+}
 function updateSeats(dt, L) {
   const tgt = {};
   for (const k of HAND_KEYS) for (const a of hands[k].voice?.active?.() || []) tgt[a.inst] = Math.max(tgt[a.inst] || 0, a.level);
@@ -342,7 +361,7 @@ function updateSeats(dt, L) {
     const v = seatAct[inst] = lerp(seatAct[inst] || 0, tgt[inst] || 0, Math.min(1, dt * (tgt[inst] ? 6 : 1.5)));
     const [x, y] = SEATS[inst];
     seatBuf.set([x * 0.9, y * 0.9 - 0.05, v, 0.09 + 0.05 * v], i * 4);
-    seatColBuf.set(L.pig ? L.pig[i % 2] : hsl(seatHue(inst), profile.visual.sat, 0.55), i * 3);
+    seatColBuf.set(L.palette ? L.palette[i % L.palette.length] : L.pig ? L.pig[i % 2] : hsl(seatHue(inst), profile.visual.sat, 0.55), i * 3);
   });
 }
 let level = 0;
@@ -387,7 +406,8 @@ function frame(now) {
   ripples.forEach((r, i) => ripBuf.set([r.x, r.y, (now - r.t0) / 1000, r.amp], i * 4));
 
   const dt = Math.min(0.1, (now - lastFrame) / 1000 || 0.016); lastFrame = now;
-  const L = LOOKS[lookIdx];
+  let L = LOOKS[lookIdx];
+  if (L.nature) L = natureLook(L, dt, now);
   pulse = Math.max(pulse * Math.pow(0.02, dt), techno?.running ? techno.pulse : 0); if (techno) techno.pulse = 0;
   if (painter && L.id !== 'orb') {
     HAND_KEYS.forEach((k, hi) => {
@@ -400,7 +420,8 @@ function frame(now) {
       st.prevCtr = st.pts ? c : null;
       energyBuf[hi * 3] = handBuf[hi * 3]; energyBuf[hi * 3 + 1] = handBuf[hi * 3 + 1];
       energyBuf[hi * 3 + 2] = 0.3 + Math.min(1.5, Math.hypot(velBuf[hi * 2], velBuf[hi * 2 + 1])) + (st.down ? 1 : 0);
-      colBuf.set(L.pig ? L.pig[hi] : (hi ? colB : colA), hi * 3);
+      if (L.palette) { st.pig = mix3(st.pig || L.palette[1], paletteAt(L.palette, handReg(st)), 0.06); colBuf.set(st.pig, hi * 3); }
+      else colBuf.set(L.pig ? L.pig[hi] : (hi ? colB : colA), hi * 3);
     });
     updateSeats(dt, L);
     painter.render({ look: L, t, dt, w: glc.width, h: glc.height, seg: segBuf, hand: energyBuf, vel: velBuf, ctr: ctrBuf,
