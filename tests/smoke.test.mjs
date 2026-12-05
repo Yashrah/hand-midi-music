@@ -123,3 +123,23 @@ console.log(process.exitCode ? 'SOME FAILED' : 'ALL PASSED');
   T.applyProfile(0, true);
   console.log(process.exitCode ? 'SOME FAILED' : 'ALL PASSED');
 }
+
+// --- body mode: dancers (body.js) play the same voices through processResults ---
+{
+  const { BodyTracker, bodyHands, stickFigure } = await import('../body.js');
+  const T = P.__t, tr = new BodyTracker(), arm = t => 1.9 + 0.7 * Math.sin(t * Math.PI);
+  T.applyProfile(T.ALL_PROFILES.findIndex(p => p.id === 'takemitsu'), true);
+  const play = (sec, pose, t0) => { for (let i = 0; i < sec * 30; i++) { const t = t0 + i / 30; T.processResults(bodyHands(tr.update([pose(t)], Math.round(t * 1000), 16 / 9), 1280 / 720), 1280, 720); } };
+  play(1, t => stickFigure({ S: 0.4, r: arm(t) }), 0);
+  assert(hands.Right.down && !hands.Left.down, 'dancer sweeping the right arm: Right voice sounds, Left stays silent');
+  assert(hands.Right.body?.length === 16 && hands.Right.bones?.length === 8 && hands.Left.bones?.length === 4 && hands.Right.girth > 100, 'the dancer reaches the picture: body on the Right voice, left arm and leg on the Left');
+  assert(hands.Right.voice.instrument === 'flute', 'far from the camera: first instrument of the list (flute)');
+  play(1, t => stickFigure({ S: 0.8, r: arm(t) }), 1);
+  assert(hands.Right.voice.instrument === 'violin' && hands.Left.voice.instrument === 'clarinet', 'close to the camera: third instrument on both voices (violin, clarinet)');
+  assert(hands.Right.dims.space < 0.4, `close up is drier (space ${hands.Right.dims.space.toFixed(2)})`);
+  play(1.5, () => stickFigure({ S: 0.8, r: arm(2) }), 2);
+  assert(!hands.Right.down, 'standing still: the note is released');
+  T.processResults({ landmarks: [], handedness: [] }, 640, 480);
+  T.applyProfile(0, true);
+  console.log(process.exitCode ? 'SOME FAILED' : 'ALL PASSED');
+}

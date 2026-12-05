@@ -20,6 +20,7 @@
   #start h1 { margin: 0; font-size: 26px; }
   #start p { margin: 0; max-width: 270px; line-height: 1.45; font-size: 14px; }
   #roles { display: flex; flex-direction: column; gap: 10px; }
+  .alt { font-size: 12px; padding: 7px 14px; color: #fff; background: transparent; border: 1px solid rgba(255,255,255,.45); }
   .go { font-size: 15px; padding: 12px 26px; color: #fff; background: rgba(255,255,255,.22); border: 1px solid rgba(255,255,255,.5); }
   #midiOut { font: 600 12px system-ui, sans-serif; color: #223; background: rgba(255,255,255,.55); border: 1px solid rgba(40,40,80,.18);
     padding: 8px 10px; border-radius: 999px; max-width: 180px; }
@@ -44,17 +45,19 @@
   <button id="profBtn">Mode: Synth</button>
   <button id="lookBtn">Look: Orb</button>
   <button id="outBtn">Out: Synth</button>
+  <button id="camBtn" class="hidden">Camera</button>
   <select id="midiOut" class="hidden" disabled><option>(no MIDI access)</option></select>
 </div>
 <div id="start">
   <h1>Hand Music</h1>
-  <p><b>Pinch</b> to play. <b>Height</b> picks the note, <b>opening your fingers</b> brightens it,
+  <p id="how"><b>Pinch</b> to play. <b>Height</b> picks the note, <b>opening your fingers</b> brightens it,
      <b>moving closer</b> makes it drier, <b>tilting</b> adds shimmer. Two hands, two voices.</p>
   <div id="roles">
     <button class="go" data-role="cam">Phone: camera + gestures</button>
     <button class="go" data-role="view">Screen: visuals + sound</button>
     <button class="go" data-role="solo">Everything on this device</button>
   </div>
+  <button id="trackBtn" class="alt">Tracking: hands</button>
   <div id="room"></div>
   <div id="msg"></div>
 </div>
@@ -69,6 +72,8 @@ import { TechnoEngine, TechnoPlayer } from './techno.js';
 import { LOOKS, SEATS, seatHue, createPainter } from './visuals.js';
 import { createMarker } from './marks.js';
 import { demoResult } from './demo.js';
+import { bodyHands, applyZone, demoPoses, bodyStatus } from './body.js';
+import { BodyCam, openCamera, nextCamera } from './bodycam.js';
 const MP_VER = '0.10.14';
 const MP_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}`;
 const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
@@ -107,6 +112,9 @@ let profIdx = Math.max(0, ALL_PROFILES.findIndex(p => p.id === (Q.get('profile')
 let profile = ALL_PROFILES[profIdx];
 let techno = null;
 const DEMO = Q.get('demo') === '1'; // synthetic hands instead of a camera
+// body mode (?body=1): whole bodies instead of hands, for people dancing in a room in front of a phone's rear camera. See body.js.
+let BODY = Q.get('body') === '1', bodyCam = null;
+const bodyOpts = { mirror: Q.get('mirror') !== '0', ...(Q.get('zones') ? { zones: Q.get('zones').split(',').map(Number) } : {}), ...(+Q.get('people') ? { people: +Q.get('people') } : {}) };
 let lookIdx = 0, lookPinned = Q.get('look') != null; // a look chosen by hand (or URL) survives mode changes until Mode is pressed
 if (lookPinned) lookIdx = Math.max(0, LOOKS.findIndex(l => l.id === Q.get('look').toLowerCase()));
 const TOP = 0.12, BOTTOM = 0.88; // playable vertical region (fraction of screen)
@@ -424,11 +432,14 @@ function frame(now) {
   HAND_KEYS.forEach((k, hi) => {
     const st = hands[k];
     st.vis = lerp(st.vis, now - st.seen < 250 ? 1 : 0, 0.15);
-    if (st.pts) SEGS.forEach(([a, b], i) => {
-      const o = (hi * NSEG + i) * 4, pa = toGL(st.pts[a].x, st.pts[a].y), pb = toGL(st.pts[b].x, st.pts[b].y);
+    const P = st.body || st.pts, S = st.body ? st.bones : SEGS; // body mode: the dancer's whole shadow in place of the hand
+    if (P) for (let i = 0; i < NSEG; i++) {
+      const o = (hi * NSEG + i) * 4;
+      if (i >= S.length) { segBuf.fill(9, o, o + 4); continue; } // a body has fewer bones than a hand: park the spare ones off screen
+      const [a, b] = S[i], pa = toGL(P[a].x, P[a].y), pb = toGL(P[b].x, P[b].y);
       segBuf[o] = pa[0]; segBuf[o + 1] = pa[1]; segBuf[o + 2] = pb[0]; segBuf[o + 3] = pb[1];
-    });
-    handBuf[hi * 3] = Math.max(st.size / m, 0.02);
+    }
+    handBuf[hi * 3] = Math.max((st.body ? st.girth : st.size) / m, 0.02);
     handBuf[hi * 3 + 1] = st.pts ? st.vis : 0;
     handBuf[hi * 3 + 2] = 0.55 + (1 - st.dims.space) * 0.9 + (st.down ? 0.35 : 0); // closer / pinching = pushes out further
   });
@@ -524,7 +535,9 @@ function processResults(res, srcW, srcH) {
     if (used.has(key)) key = key === 'Left' ? 'Right' : 'Left';
     used.add(key);
     const pts = lms[i].map(p => ({ x: dx + (1 - p.x) * dw, y: dy + p.y * dh }));
-    const st = hands[key];
+    const st = hands[key], meta = res.meta?.[i]; // meta (body mode): the dancer behind this hand
+    st.body = meta ? meta.joints.map(p => ({ x: dx + (1 - p.x) * dw, y: dy + p.y * dh })) : null; st.bones = meta?.bones; st.girth = meta ? meta.girth * dh : 0;
+    if (meta) applyZone(st.voice, meta.zone); // where they stand picks the instrument
     const palm = dist(pts[0], pts[9]) || 1;
     const pinch = dist(pts[4], pts[8]) / palm;
     st.pts = pts; st.size = palm; st.seen = now; st.idled = false;
@@ -561,6 +574,8 @@ function processResults(res, srcW, srcH) {
   }
 }
 window.processResults = processResults;
+// hands are processed as they come; dancers (body mode) are first turned into hands for this screen's shape
+function feed(res, vw, vh) { if (res.body) processResults(bodyHands(res.body, W / H, TOP, BOTTOM), W, H); else processResults(res, vw, vh); }
 
 // ---------- networking (WebRTC data channels via PeerJS; no server of our own) ----------
 // The camera is the hub with a well-known id derived from the room; any number of screens connect to it.
@@ -604,7 +619,7 @@ function broadcast(res) {
   const msg = { t: 'h', n: seq++, vw: video.videoWidth, vh: video.videoHeight,
     l: (res.landmarks || []).map(lm => lm.flatMap(p => [r(p.x), r(p.y)])),
     h: (res.handedness || []).map(h => h[0]?.categoryName),
-    fps: Math.round(stat.fps), inf: r(stat.infer), age: stat.age == null ? null : Math.round(stat.age) };
+    fps: Math.round(stat.fps), inf: r(stat.infer), age: stat.age == null ? null : Math.round(stat.age), b: res.body };
   for (const c of conns) if (c.open) c.send(msg);
 }
 const configMsg = () => ({ t: 'c', s: soundIdx, c: scaleIdx, p: profIdx, k: lookIdx });
@@ -639,7 +654,7 @@ function onHubData(d) {
   if (d.t === 'h') {
     if (d.n <= lastSeq && lastSeq - d.n < 1000) return; // stale packet that arrived out of order
     lastSeq = d.n; net.lastRx = performance.now(); net.remote = d;
-    processResults({
+    feed(d.b ? { body: d.b } : {
       landmarks: d.l.map(a => { const pts = []; for (let i = 0; i < a.length; i += 2) pts.push({ x: a[i], y: a[i + 1] }); return pts; }),
       handedness: d.h.map(n => [{ categoryName: n }]),
     }, d.vw, d.vh);
@@ -666,7 +681,7 @@ function updateHud() {
     hud.textContent =
       `room       ${ROOM} · ${net.status}\n` +
       `camera     ${live ? `${r.fps} fps · inference ${r.inf.toFixed(0)} ms · frame age ${r.age ?? 'n/a'}` : 'no data'}\n` +
-      `network    ${hop != null ? hop.toFixed(0) + ' ms one way' : '–'}\n` + audioLine +
+      `network    ${hop != null ? hop.toFixed(0) + ' ms one way' : '–'}\n` + (live && r.b ? `bodies     ${bodyStatus(r.b)}\n` : '') + audioLine +
       `≈ total    ${live && hop != null ? (pipe + hop + audio).toFixed(0) + ' ms' + (r.age == null ? ' + camera' : '') : '–'}`;
     return;
   }
@@ -675,7 +690,8 @@ function updateHud() {
   let txt =
     `camera     ${video.videoWidth}x${video.videoHeight} @ ${stat.fps.toFixed(0)} fps\n` +
     `inference  ${stat.infer.toFixed(1)} ms (${stat.delegate})\n` +
-    `frame age  ${stat.age != null ? stat.age.toFixed(0) + ' ms' : 'n/a'}\n`;
+    `frame age  ${stat.age != null ? stat.age.toFixed(0) + ' ms' : 'n/a'}\n` +
+    (bodyCam ? `bodies     ${bodyCam.status()}\n` : '');
   if (role === 'cam') {
     txt += `room       ${ROOM} · ${conns.length ? conns.length + ' screen' + (conns.length > 1 ? 's' : '') + ' connected' : net.status + ', no screens yet'}\n` +
            `view link  ${linkFor('view').replace(/^https?:\/\//, '')}`;
@@ -701,7 +717,7 @@ function onFrame(now, meta) {
   }
   schedule();
 }
-function handleLocal(res) { processResults(res); if (role === 'cam') broadcast(res); }
+function handleLocal(res) { feed(res); if (role === 'cam') broadcast(res); }
 window.handleLocal = handleLocal;
 function schedule() {
   if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(onFrame);
@@ -709,6 +725,10 @@ function schedule() {
 }
 
 async function createLandmarker() {
+  if (BODY) { // the pose tracker stands in for the hand tracker: same detectForVideo(), its result carries dancers
+    bodyCam = new BodyCam({ ...bodyOpts, model: Q.get('model') || 'lite', big: role === 'cam' });
+    await bodyCam.init(MP_URL); landmarker = bodyCam; stat.delegate = bodyCam.delegate + ', body'; return;
+  }
   const { HandLandmarker, FilesetResolver } = await import(`${MP_URL}/vision_bundle.mjs`);
   const fileset = await FilesetResolver.forVisionTasks(`${MP_URL}/wasm`);
   const opts = d => ({
@@ -725,7 +745,8 @@ async function start(chosen) {
   btns.forEach(b => b.disabled = true);
   try {
     role = chosen;
-    history.replaceState(null, '', `?role=${role}&room=${ROOM}${Q.get('peer') ? '&peer=' + Q.get('peer') : ''}`);
+    const keep = ['mirror', 'zones', 'people', 'camera', 'model'].filter(k => Q.get(k) != null).map(k => `&${k}=${Q.get(k)}`).join('');
+    history.replaceState(null, '', `?role=${role}&room=${ROOM}${Q.get('peer') ? '&peer=' + Q.get('peer') : ''}${BODY ? '&body=1' + keep : ''}`);
     resize();
     if (role !== 'cam' && !ctx) { // sound lives on the screen; audio must be created inside the tap for iOS
       initAudio(); await ctx.resume();
@@ -735,16 +756,12 @@ async function start(chosen) {
       tapVoice.shape({ bright: 0.7, space: 0.6, shimmer: 0.1, pan: 0 });
     }
     if (role === 'cam') { $('outBtn').classList.add('hidden'); $('midiOut').classList.add('hidden'); }
-    if (DEMO && role !== 'view') setInterval(() => { const r = demoResult(performance.now() / 1000, W / H); processResults(r, W, H); if (role === 'cam') broadcast(r); }, 33);
+    if (DEMO && BODY && role !== 'view') { bodyCam = new BodyCam(bodyOpts); setInterval(() => handleLocal(bodyCam.fromPoses(demoPoses(performance.now() / 1000), performance.now(), 16 / 9)), 33); }
+    else if (DEMO && role !== 'view') setInterval(() => { const r = demoResult(performance.now() / 1000, W / H); processResults(r, W, H); if (role === 'cam') broadcast(r); }, 33);
     else if (role !== 'view') {
       msg.textContent = 'Requesting camera…';
-      if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera needs HTTPS (or localhost).');
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } },
-      });
-      video.srcObject = stream; await video.play();
-      msg.textContent = 'Loading hand model (~8 MB)…';
+      showCamera(await openCamera(video, { body: BODY, want: Q.get('camera') })); // hands: front camera. bodies: rear camera. ?camera=rear|front|part of a name
+      msg.textContent = BODY ? 'Loading body model (~6 MB)…' : 'Loading hand model (~8 MB)…';
       await createLandmarker();
     }
     if (role !== 'solo') {
@@ -768,6 +785,14 @@ document.querySelectorAll('.go').forEach(b => {
   b.onclick = () => start(b.dataset.role);
 });
 $('room').textContent = 'Room: ' + ROOM;
+const HAND_HOW = $('how').innerHTML, BODY_HOW = '<b>Move</b> to play. Your <b>hand\'s height on your body</b> picks the note, <b>open arms</b> brighten it, ' +
+  '<b>stepping closer or back</b> changes the instrument, a <b>twirl</b> plays a run. One dancer plays two voices; two dancers, one each.';
+function setTracking(on) { BODY = on; $('trackBtn').textContent = 'Tracking: ' + (on ? 'whole body' : 'hands'); $('how').innerHTML = on ? BODY_HOW : HAND_HOW; }
+$('trackBtn').onclick = () => setTracking(!BODY);
+if (BODY) setTracking(true);
+if (role === 'view') $('trackBtn').classList.add('hidden'); // the screen plays whatever the camera sends
+function showCamera(info) { if (info) { $('camBtn').textContent = 'Camera: ' + (info.label || 'default').replace(/\s*\(.*\)$/, '').slice(0, 24); $('camBtn').classList.remove('hidden'); } }
+$('camBtn').onclick = e => { e.currentTarget.blur(); nextCamera(video, { body: BODY }).then(i => i ? showCamera(i) : toast('Camera', 'This device has only one camera.')).catch(err => toast('Camera', err.message || String(err))); };
 
 // ---------- controls ----------
 function setSound(i) {
@@ -831,6 +856,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') allOff('Esc');
   else if (e.key === 'm') $('profBtn').click();
   else if (e.key === 'l') $('lookBtn').click();
+  else if (e.key === 'c') $('camBtn').click();
   else if (e.key === 'h') { $('bar').classList.toggle('hidden'); if (showStats) $('statsBtn').click(); } // clean screen for the wall
 });
 window.addEventListener('pagehide', () => panic('page closing'));

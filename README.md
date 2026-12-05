@@ -53,3 +53,41 @@ Driver in Audio MIDI Setup > Window > Show MIDI Studio, then Logic receives it).
 right/left/tap = 1/2/3; orchestra = one channel per section in `SECTIONS` order (violin 1 …
 celesta 16); techno drums 10, bass 11, stabs 12. Esc or hiding the tab sends all notes off.
 Load with `?profile=dvorak&out=both` to start in a mode.
+
+## Whole-body mode (branch `yash/whole-body`)
+
+For people dancing in a room instead of pinching at a laptop. Add `&body=1`, or tap **Tracking: hands** on the start
+screen. MediaPipe's pose model tracks up to three bodies and `body.js` turns them into the two "hands" the rest of the
+app already plays, so every mode, look and MIDI route works unchanged.
+
+| The dancer | What it does |
+|---|---|
+| Moves a raised hand | plays; stopping, or dropping the hand, lets the note ring out. There is no pinch |
+| Hand height on their own body | pitch: hip = lowest note, just above the head = highest, at any distance from the camera |
+| Arms wide / pulled in | brighter / darker |
+| Sharp downward stroke | strikes the note again |
+| Steps closer or farther | changes instrument (far, middle, near = 1st, 2nd, 3rd entry of that voice's list in `profiles.js`) and makes it drier / more spacious |
+| Full turn | a run up the scale |
+
+One person plays both voices, one per arm. With two or more people in view, the two who move most get a voice each.
+Looks that draw the hand (Orb, Ink, Shadow, …) draw the dancer's upper body instead; the composition looks put their
+marks where the dancer's hand is.
+
+**Camera.** Body mode asks for the rear camera. The **Camera** button (or `C`) steps through the cameras the device has
+and remembers the choice; it works in hand mode too. Three ways to point a camera at the room:
+
+- Phone as camera, laptop as screen: `?role=cam&body=1&room=node` on the phone (the page must be served over HTTPS),
+  `?role=view&room=node` on the screen.
+- iPhone as the Mac's camera (Continuity Camera): `?role=solo&body=1` on the Mac at `localhost`, then pick the iPhone
+  with **Camera**. No HTTPS and no network link.
+- Any webcam: `?role=solo&body=1`.
+
+Put the camera where the screen is, facing the dancers (`&mirror=0` if it has to sit behind them). A body is picked up
+once it fills about a third of the picture height, so one camera covers a patch a few metres deep, and the dancers
+need light on them. The viewfinder in the corner shows each body's zone and size: stand on your floor marks, read the
+sizes, and pass the two boundaries as `&zones=0.47,0.62` (far→middle, middle→near). Other options: `&people=3`,
+`&model=lite|full|heavy`, `&camera=rear|front|<part of a camera's name>`. With no camera at all,
+`?role=solo&body=1&demo=1` plays two synthetic dancers.
+
+Every threshold is in `BODY` at the top of `body.js`. Tests: `node tests/body.test.mjs`.
+
