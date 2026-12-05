@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Hand Music – latency demo</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #07070c; color: #fff; overflow: hidden;
+    font-family: -apple-system, system-ui, sans-serif; touch-action: none; user-select: none; -webkit-user-select: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  video { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  #hud { position: fixed; top: max(8px, env(safe-area-inset-top)); left: 10px; font: 11px/1.45 ui-monospace, Menlo, monospace;
+    background: rgba(0,0,0,.55); padding: 6px 9px; border-radius: 8px; white-space: pre; pointer-events: none; }
+  #bar { position: fixed; bottom: max(12px, env(safe-area-inset-bottom)); left: 0; right: 0; display: flex; gap: 8px; justify-content: center; }
+  button { font: 600 14px system-ui, sans-serif; color: #fff; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.25);
+    padding: 10px 14px; border-radius: 999px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  #start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 18px; background: #07070c; text-align: center; padding: 24px; z-index: 5; }
+  #start h1 { margin: 0; font-size: 28px; }
+  #start p { margin: 0; max-width: 340px; opacity: .75; line-height: 1.45; font-size: 15px; }
+  #go { font-size: 18px; padding: 14px 34px; background: #6c5cff; border: 0; }
+  #msg { color: #ffb080; min-height: 1.4em; font-size: 14px; }
+</style>
+</head>
+<body>
+<video id="video" playsinline muted autoplay></video>
+<canvas id="c"></canvas>
+<div id="hud">–</div>
+<div id="bar">
+  <button id="soundBtn">Sound: Soft</button>
+  <button id="scaleBtn">Scale: Pentatonic</button>
+  <button id="camBtn">Camera: on</button>
+</div>
+<div id="start">
+  <h1>Hand Music</h1>
+  <p><b>Pinch</b> thumb + index to play a note. <b>Raise or lower</b> your hand to change it.
+     Each hand is its own voice (left hand is an octave lower). Tap the screen to play a note
+     directly, to compare against touch latency.</p>
+  <button id="go">Start</button>
+  <div id="msg"></div>
+</div>
+
+<script type="module">
+const MP_VER = '0.10.14';
+const MP_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}`;
+const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+
+const $ = id => document.getElementById(id);
+const video = $('video'), canvas = $('c'), g = canvas.getContext('2d'), hud = $('hud');
+
+// ---------- music config ----------
+const SOUNDS = [
+  { name: 'Soft', type: 'triangle', cutoff: 4000 },
+  { name: 'Flute', type: 'sine', cutoff: 6000 },
+  { name: 'Strings', type: 'sawtooth', cutoff: 2200 },
+];
+const SCALES = [
+  { name: 'Pentatonic', steps: [0, 2, 4, 7, 9] },
+  { name: 'Major', steps: [0, 2, 4, 5, 7, 9, 11] },
+  { name: 'Minor', steps: [0, 2, 3, 5, 7, 8, 10] },
+  { name: 'Chromatic', steps: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] },
+];
+const NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
+const BASE_MIDI = 60;          // C4 at the bottom of the screen
+const OCTAVES = 2;
+const TOP = 0.12, BOTTOM = 0.88; // playable vertical region (fraction of screen)
+const PINCH_ON = 0.30, PINCH_OFF = 0.45; // thumb–index distance / palm size
+
+let soundIdx = 0, scaleIdx = 0, showCam = true;
+let notes = [];
+function buildNotes() {
+  notes = [];
+  for (let o = 0; o < OCTAVES; o++) for (const s of SCALES[scaleIdx].steps) notes.push(BASE_MIDI + 12 * o + s);
+  notes.push(BASE_MIDI + 12 * OCTAVES);
+}
+buildNotes();
+const midiHz = m => 440 * Math.pow(2, (m - 69) / 12);
+const noteName = m => NAMES[m % 12] + (Math.floor(m / 12) - 1);
+const noteHue = m => (m % 12) * 30 + 200;
+
+// screen y (0..1) -> note index, with hysteresis so it doesn't flicker on a boundary
+function noteIndexAt(yFrac, prev) {
+  const pos = (BOTTOM - yFrac) / (BOTTOM - TOP) * notes.length;
+  if (prev != null && Math.abs(pos - (prev + 0.5)) < 0.65) return prev;
+  return Math.max(0, Math.min(notes.length - 1, Math.floor(pos)));
+}
+
+// ---------- audio ----------
+let ctx, master, analyser, wave;
+function initAudio() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  ctx = new AC({ latencyHint: 'interactive' });
+  master = ctx.createGain(); master.gain.value = 0.8;
+  const comp = ctx.createDynamicsCompressor();
+  analyser = ctx.createAnalyser(); analyser.fftSize = 1024;
+  wave = new Uint8Array(analyser.fftSize);
+  master.connect(comp); comp.connect(analyser); analyser.connect(ctx.destination);
+}
+class Voice {
+  constructor() {
+    this.o1 = ctx.createOscillator(); this.o2 = ctx.createOscillator();
+    this.o2.detune.value = 7;
+    this.filter = ctx.createBiquadFilter(); this.filter.type = 'lowpass';
+    this.gain = ctx.createGain(); this.gain.gain.value = 0;
+    this.pan = ctx.createStereoPanner ? ctx.createStereoPanner() : ctx.createGain();
+    this.o1.connect(this.filter); this.o2.connect(this.filter);
+    this.filter.connect(this.gain); this.gain.connect(this.pan); this.pan.connect(master);
+    this.o1.start(); this.o2.start();
+    this.applySound();
+  }
+  applySound() {
+    const s = SOUNDS[soundIdx];
+    this.o1.type = this.o2.type = s.type;
+    this.filter.frequency.value = s.cutoff;
+  }
+  freq(hz, glide = 0.006) {
+    const t = ctx.currentTime;
+    this.o1.frequency.setTargetAtTime(hz, t, glide);
+    this.o2.frequency.setTargetAtTime(hz, t, glide);
+  }
+  on(hz, level = 0.22) {
+    const t = ctx.currentTime;
+    this.o1.frequency.setValueAtTime(hz, t); this.o2.frequency.setValueAtTime(hz, t);
+    this.gain.gain.cancelScheduledValues(t);
+    this.gain.gain.setTargetAtTime(level, t, 0.008);
+  }
+  off(release = 0.09) {
+    const t = ctx.currentTime;
+    this.gain.gain.cancelScheduledValues(t);
+    this.gain.gain.setTargetAtTime(0, t, release);
+  }
+  setPan(x) { if (this.pan.pan) this.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, x)), ctx.currentTime, 0.03); }
+}
+
+// one voice per hand + one for screen taps
+const hands = {
+  Left: { voice: null, down: false, idx: null, octave: -12, seen: 0, x: 0, y: 0 },
+  Right: { voice: null, down: false, idx: null, octave: 0, seen: 0, x: 0, y: 0 },
+};
+let tapVoice;
+
+// ---------- visuals ----------
+let W = 0, H = 0, DPR = 1;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  canvas.width = W * DPR; canvas.height = H * DPR;
+  g.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+addEventListener('resize', resize); resize();
+
+const particles = [], ripples = [];
+function burst(x, y, hue) {
+  ripples.push({ x, y, r: 10, a: 1, hue });
+  for (let i = 0; i < 14; i++) {
+    const a = Math.random() * 6.283, v = 1 + Math.random() * 4;
+    particles.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1, hue });
+  }
+}
+const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
+               [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+let lastHands = []; // [{pts:[{x,y}], key, pinch}] in screen px
+
+function draw() {
+  g.fillStyle = '#07070c'; g.fillRect(0, 0, W, H);
+  // mirrored camera, "cover" fit, dimmed
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (showCam && vw) {
+    const s = Math.max(W / vw, H / vh), dw = vw * s, dh = vh * s;
+    g.save(); g.globalAlpha = 0.45;
+    g.translate(W, 0); g.scale(-1, 1);
+    g.drawImage(video, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    g.restore();
+  }
+  // note bands
+  const bandH = (BOTTOM - TOP) * H / notes.length;
+  g.font = '11px ui-monospace, Menlo, monospace'; g.textBaseline = 'middle';
+  for (let i = 0; i < notes.length; i++) {
+    const y = BOTTOM * H - (i + 1) * bandH;
+    const active = Object.values(hands).some(h => h.down && h.idx === i) || (tap.down && tap.idx === i);
+    g.fillStyle = `hsla(${noteHue(notes[i])},90%,60%,${active ? 0.32 : 0.05})`;
+    g.fillRect(0, y + 1, W, bandH - 2);
+    g.fillStyle = `hsla(${noteHue(notes[i])},90%,75%,${active ? 1 : 0.5})`;
+    g.fillText(noteName(notes[i]), W - 30, y + bandH / 2);
+  }
+  // waveform
+  if (analyser) {
+    analyser.getByteTimeDomainData(wave);
+    g.beginPath();
+    for (let i = 0; i < wave.length; i += 4) {
+      const x = i / wave.length * W, y = H * 0.905 + (wave[i] - 128) / 128 * H * 0.04;
+      i ? g.lineTo(x, y) : g.moveTo(x, y);
+    }
+    g.strokeStyle = 'rgba(255,255,255,.7)'; g.lineWidth = 1.5; g.stroke();
+  }
+  // hands
+  g.lineCap = 'round';
+  for (const h of lastHands) {
+    const st = hands[h.key], hue = st.down ? noteHue(notes[st.idx]) : 0;
+    const col = st.down ? `hsl(${hue},95%,65%)` : 'rgba(255,255,255,.8)';
+    g.shadowColor = col; g.shadowBlur = st.down ? 18 : 6;
+    g.strokeStyle = col; g.lineWidth = st.down ? 4 : 2.5;
+    g.beginPath();
+    for (const [a, b] of BONES) { g.moveTo(h.pts[a].x, h.pts[a].y); g.lineTo(h.pts[b].x, h.pts[b].y); }
+    g.stroke();
+    g.fillStyle = col;
+    for (const i of [4, 8]) { g.beginPath(); g.arc(h.pts[i].x, h.pts[i].y, 6, 0, 6.283); g.fill(); }
+    g.shadowBlur = 0;
+    if (st.down) {
+      g.font = '700 30px system-ui, sans-serif'; g.fillStyle = '#fff';
+      g.fillText(noteName(notes[st.idx] + st.octave), st.x + 22, st.y - 22);
+      if (Math.random() < 0.6) particles.push({ x: st.x, y: st.y, vx: (Math.random() - .5) * 2, vy: -1 - Math.random() * 2, life: 1, hue });
+    }
+  }
+  // particles + ripples
+  g.globalCompositeOperation = 'lighter';
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i]; p.x += p.vx; p.y += p.vy; p.life -= 0.025;
+    if (p.life <= 0) { particles.splice(i, 1); continue; }
+    g.fillStyle = `hsla(${p.hue},95%,65%,${p.life})`;
+    g.beginPath(); g.arc(p.x, p.y, 3 * p.life + 1, 0, 6.283); g.fill();
+  }
+  for (let i = ripples.length - 1; i >= 0; i--) {
+    const r = ripples[i]; r.r += 5; r.a -= 0.03;
+    if (r.a <= 0) { ripples.splice(i, 1); continue; }
+    g.strokeStyle = `hsla(${r.hue},95%,65%,${r.a})`; g.lineWidth = 3;
+    g.beginPath(); g.arc(r.x, r.y, r.r, 0, 6.283); g.stroke();
+  }
+  g.globalCompositeOperation = 'source-over';
+  requestAnimationFrame(draw);
+}
+
+// ---------- tracking -> sound ----------
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+// res: MediaPipe HandLandmarkerResult. Exposed on window so it can be driven with fake data in tests.
+function processResults(res) {
+  const now = performance.now();
+  const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
+  const s = Math.max(W / vw, H / vh), dw = vw * s, dh = vh * s, dx = (W - dw) / 2, dy = (H - dh) / 2;
+  lastHands = [];
+  const lms = res.landmarks || [];
+  for (let i = 0; i < lms.length; i++) {
+    // The image is mirrored for display, so MediaPipe's "Left" is the user's right hand.
+    const label = res.handedness?.[i]?.[0]?.categoryName === 'Left' ? 'Right' : 'Left';
+    const key = lastHands.some(h => h.key === label) ? (label === 'Left' ? 'Right' : 'Left') : label;
+    const pts = lms[i].map(p => ({ x: dx + (1 - p.x) * dw, y: dy + p.y * dh }));
+    const st = hands[key];
+    const pinch = dist(pts[4], pts[8]) / (dist(pts[0], pts[9]) || 1);
+    st.x = (pts[4].x + pts[8].x) / 2; st.y = (pts[4].y + pts[8].y) / 2;
+    st.seen = now;
+    lastHands.push({ key, pts, pinch });
+    if (!st.voice) continue;
+    st.voice.setPan((st.x / W) * 2 - 1);
+    if (!st.down && pinch < PINCH_ON) {
+      st.down = true;
+      st.idx = noteIndexAt(st.y / H, null);
+      st.voice.on(midiHz(notes[st.idx] + st.octave));
+      burst(st.x, st.y, noteHue(notes[st.idx]));
+    } else if (st.down && pinch > PINCH_OFF) {
+      st.down = false; st.voice.off();
+    } else if (st.down) {
+      const idx = noteIndexAt(st.y / H, st.idx);
+      if (idx !== st.idx) {
+        st.idx = idx;
+        st.voice.freq(midiHz(notes[idx] + st.octave));
+        burst(st.x, st.y, noteHue(notes[idx]));
+      }
+    }
+  }
+  // release voices whose hand disappeared
+  for (const st of Object.values(hands)) {
+    if (st.down && now - st.seen > 150) { st.down = false; st.voice?.off(); }
+  }
+}
+window.processResults = processResults;
+
+// ---------- latency stats ----------
+const stat = { fps: 0, infer: 0, age: null, frames: 0, t0: performance.now(), delegate: '-' };
+const ema = (old, v, k = 0.1) => old ? old + (v - old) * k : v;
+function updateHud() {
+  const base = (ctx?.baseLatency || 0) * 1000;
+  const out = ctx?.outputLatency != null ? ctx.outputLatency * 1000 : null;
+  const audio = out != null ? Math.max(out, base) : base;
+  const frameMs = stat.fps ? 1000 / stat.fps : 0;
+  // capture->processed is measured when the browser reports captureTime; otherwise assume
+  // inference time plus half a frame of waiting.
+  const pipeline = stat.age != null ? stat.age : stat.infer + frameMs / 2;
+  hud.textContent =
+    `camera      ${video.videoWidth}x${video.videoHeight} @ ${stat.fps.toFixed(0)} fps\n` +
+    `inference   ${stat.infer.toFixed(1)} ms (${stat.delegate})\n` +
+    `frame age   ${stat.age != null ? stat.age.toFixed(0) + ' ms (capture→result)' : 'n/a in this browser'}\n` +
+    `audio out   ${audio.toFixed(0)} ms${out == null ? ' (buffer only)' : ''}\n` +
+    `≈ total     ${(pipeline + audio).toFixed(0)} ms${stat.age == null ? ' + camera sensor (~30–80)' : ''}`;
+}
+setInterval(updateHud, 250);
+
+// ---------- main loop ----------
+let landmarker;
+function onFrame(now, meta) {
+  if (video.readyState >= 2 && landmarker) {
+    const t = performance.now();
+    const res = landmarker.detectForVideo(video, t);
+    const t1 = performance.now();
+    processResults(res);
+    stat.infer = ema(stat.infer, t1 - t);
+    if (meta?.captureTime) stat.age = ema(stat.age, t1 - meta.captureTime);
+    stat.frames++;
+    if (t1 - stat.t0 > 500) { stat.fps = stat.frames * 1000 / (t1 - stat.t0); stat.frames = 0; stat.t0 = t1; }
+  }
+  schedule();
+}
+function schedule() {
+  if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(onFrame);
+  else requestAnimationFrame(t => onFrame(t, null));
+}
+
+async function createLandmarker() {
+  const { HandLandmarker, FilesetResolver } = await import(`${MP_URL}/vision_bundle.mjs`);
+  const fileset = await FilesetResolver.forVisionTasks(`${MP_URL}/wasm`);
+  const opts = d => ({
+    baseOptions: { modelAssetPath: MODEL_URL, delegate: d },
+    runningMode: 'VIDEO', numHands: 2,
+    minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5,
+  });
+  try { landmarker = await HandLandmarker.createFromOptions(fileset, opts('GPU')); stat.delegate = 'GPU'; }
+  catch (e) { landmarker = await HandLandmarker.createFromOptions(fileset, opts('CPU')); stat.delegate = 'CPU'; }
+}
+
+async function start() {
+  const msg = $('msg'), go = $('go');
+  go.disabled = true;
+  try {
+    // Audio must be created inside the tap for iOS.
+    initAudio(); await ctx.resume();
+    hands.Left.voice = new Voice(); hands.Right.voice = new Voice(); tapVoice = new Voice();
+    msg.textContent = 'Requesting camera…';
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera needs HTTPS (or localhost).');
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } },
+    });
+    video.srcObject = stream; await video.play();
+    msg.textContent = 'Loading hand model (~8 MB)…';
+    await createLandmarker();
+    $('start').style.display = 'none';
+    schedule();
+  } catch (e) {
+    console.error(e);
+    msg.textContent = 'Error: ' + (e.message || e);
+    go.disabled = false;
+  }
+}
+$('go').onclick = start;
+
+// ---------- controls ----------
+$('soundBtn').onclick = () => {
+  soundIdx = (soundIdx + 1) % SOUNDS.length;
+  $('soundBtn').textContent = 'Sound: ' + SOUNDS[soundIdx].name;
+  for (const v of [hands.Left.voice, hands.Right.voice, tapVoice]) v?.applySound();
+};
+$('scaleBtn').onclick = () => {
+  scaleIdx = (scaleIdx + 1) % SCALES.length;
+  $('scaleBtn').textContent = 'Scale: ' + SCALES[scaleIdx].name;
+  buildNotes();
+  for (const st of Object.values(hands)) { if (st.down) { st.down = false; st.voice.off(); } }
+};
+$('camBtn').onclick = () => { showCam = !showCam; $('camBtn').textContent = 'Camera: ' + (showCam ? 'on' : 'off'); };
+
+// tap the screen = play directly (touch-latency baseline)
+const tap = { down: false, idx: null };
+canvas.addEventListener('pointerdown', e => {
+  if (!tapVoice) return;
+  tap.down = true; tap.idx = noteIndexAt(e.clientY / H, null);
+  tapVoice.setPan((e.clientX / W) * 2 - 1);
+  tapVoice.on(midiHz(notes[tap.idx]));
+  burst(e.clientX, e.clientY, noteHue(notes[tap.idx]));
+});
+canvas.addEventListener('pointermove', e => {
+  if (!tap.down) return;
+  const idx = noteIndexAt(e.clientY / H, tap.idx);
+  if (idx !== tap.idx) { tap.idx = idx; tapVoice.freq(midiHz(notes[idx])); burst(e.clientX, e.clientY, noteHue(notes[idx])); }
+});
+for (const ev of ['pointerup', 'pointercancel', 'pointerleave'])
+  canvas.addEventListener(ev, () => { if (tap.down) { tap.down = false; tapVoice.off(); } });
+
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>
