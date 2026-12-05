@@ -91,3 +91,17 @@ sizes, and pass the two boundaries as `&zones=0.47,0.62` (far→middle, middle�
 
 Every threshold is in `BODY` at the top of `body.js`. Tests: `node tests/body.test.mjs`.
 
+## Groove (same branch)
+
+Rhythm for the modes that have no beat of their own. **Groove** (or `G`, or `&groove=0|1|2`) steps through
+off → beat → beat + lock. It comes on by itself in body mode.
+
+- **beat**: percussion that follows how much the room moves. Nobody moving is silence, a little movement brings a low
+  drum on the bar, more fills in the mode's pattern, and a sharp stroke is an accent at once. Each mode has its own
+  tempo and pattern in `FEEL` at the top of `groove.js` (Egyptian plays maqsum, Takemitsu one drum a bar), and a mode
+  can carry its own `groove: {...}` in `profiles.js`. Tempo leans towards the dancers' bounce when it is steady.
+- **beat + lock** (body mode): a dancer's pitch changes only on eighth notes, so a sweep of the arm lands in time.
+
+Techno keeps its own drum machine and ignores the groove. Drums mirror to MIDI channel 10 (36 low, 37 mid, 70 shaker,
+47 accent) when Out includes MIDI. Tests: `node tests/groove.test.mjs`.
+

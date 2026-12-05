@@ -45,6 +45,7 @@
   <button id="profBtn">Mode: Synth</button>
   <button id="lookBtn">Look: Orb</button>
   <button id="outBtn">Out: Synth</button>
+  <button id="grooveBtn">Groove: off</button>
   <button id="camBtn" class="hidden">Camera</button>
   <select id="midiOut" class="hidden" disabled><option>(no MIDI access)</option></select>
 </div>
@@ -74,6 +75,7 @@ import { createMarker } from './marks.js';
 import { demoResult } from './demo.js';
 import { bodyHands, applyZone, demoPoses, bodyStatus } from './body.js';
 import { BodyCam, openCamera, nextCamera } from './bodycam.js';
+import { Groove, GROOVE_MODES } from './groove.js';
 const MP_VER = '0.10.14';
 const MP_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}`;
 const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
@@ -114,6 +116,8 @@ let techno = null;
 const DEMO = Q.get('demo') === '1'; // synthetic hands instead of a camera
 // body mode (?body=1): whole bodies instead of hands, for people dancing in a room in front of a phone's rear camera. See body.js.
 let BODY = Q.get('body') === '1', bodyCam = null;
+// groove (?groove=0|1|2, or the Groove button): a beat the room earns by moving, and optionally pitch locked to it. See groove.js.
+let groove = null, grooveAuto = Q.get('groove') == null; // auto: off for hands, the beat comes on by itself for dancers
 const bodyOpts = { mirror: Q.get('mirror') !== '0', ...(Q.get('zones') ? { zones: Q.get('zones').split(',').map(Number) } : {}), ...(+Q.get('people') ? { people: +Q.get('people') } : {}) };
 let lookIdx = 0, lookPinned = Q.get('look') != null; // a look chosen by hand (or URL) survives mode changes until Mode is pressed
 if (lookPinned) lookIdx = Math.max(0, LOOKS.findIndex(l => l.id === Q.get('look').toLowerCase()));
@@ -450,7 +454,7 @@ function frame(now) {
   let L = LOOKS[lookIdx];
   if (L.nature) L = natureLook(L, dt, now);
   if (L.fire) L = fireLook(L, dt, now);
-  pulse = Math.max(pulse * Math.pow(0.02, dt), techno?.running ? techno.pulse : 0); if (techno) techno.pulse = 0;
+  pulse = Math.max(pulse * Math.pow(0.02, dt), techno?.running ? techno.pulse : 0, groove?.takePulse() ?? 0); if (techno) techno.pulse = 0;
   if (painter && L.id !== 'orb') {
     HAND_KEYS.forEach((k, hi) => {
       const st = hands[k], c = st.pts ? toGL((st.pts[0].x + st.pts[9].x) / 2, (st.pts[0].y + st.pts[9].y) / 2) : [0, 0];
@@ -575,7 +579,14 @@ function processResults(res, srcW, srcH) {
 }
 window.processResults = processResults;
 // hands are processed as they come; dancers (body mode) are first turned into hands for this screen's shape
-function feed(res, vw, vh) { if (res.body) processResults(bodyHands(res.body, W / H, TOP, BOTTOM), W, H); else processResults(res, vw, vh); }
+function feed(res, vw, vh) {
+  if (res.body) { if (grooveAuto && groove && !groove.mode) setGroove(1); groove?.lock(res.body); processResults(bodyHands(res.body, W / H, TOP, BOTTOM), W, H); }
+  else processResults(res, vw, vh);
+  if (!groove?.mode) return;
+  const seen = HAND_KEYS.map(k => hands[k]).filter(st => performance.now() - st.seen < 250); // hands: how fast they move, their down-strokes, their conducting tempo
+  groove.feed(res.body ? { energy: res.body.e, hit: res.body.hit, bpm: res.body.bpm }
+    : { energy: Math.max(0, ...seen.map(st => st.g.speed)), hit: seen.some(st => st.g.beat), bpm: seen.find(st => st.g.bpm && performance.now() - st.g.lastBeat < 1500)?.g.bpm || 0 });
+}
 
 // ---------- networking (WebRTC data channels via PeerJS; no server of our own) ----------
 // The camera is the hub with a well-known id derived from the room; any number of screens connect to it.
@@ -673,6 +684,7 @@ function updateHud() {
     `${ctx ? (ctx.state === 'running' ? 'on' : 'BLOCKED – tap the screen') : 'off'} · level ${(level * 100).toFixed(0)}%\n` +
     (profile.kind !== 'synth' ? `hands      R: ${hands.Right.voice?.status?.() ?? '–'} · L: ${hands.Left.voice?.status?.() ?? '–'}${loadingCount() ? ` · loading ${loadingCount()} instrument(s)` : ''}\n` : '') +
     (LOOKS[lookIdx].fire ? `heat       ${'█'.repeat(Math.round(mood.heat * 20)).padEnd(20, '·')} ${(mood.heat * 100).toFixed(0)}%\n` : '') +
+    (groove?.mode ? `groove     ${groove.status()}\n` : '') +
     (outIdx ? `midi       ${midi.status.replace(/^MIDI:? ?(→ )?/, '')} · ${midi.sent} sent · ${midi.active.size} held${midi.last ? ' · ' + midi.last : ''}\n` : '');
   if (role === 'view') {
     const r = net.remote, live = r && performance.now() - net.lastRx < 1000;
@@ -745,13 +757,15 @@ async function start(chosen) {
   btns.forEach(b => b.disabled = true);
   try {
     role = chosen;
-    const keep = ['mirror', 'zones', 'people', 'camera', 'model'].filter(k => Q.get(k) != null).map(k => `&${k}=${Q.get(k)}`).join('');
-    history.replaceState(null, '', `?role=${role}&room=${ROOM}${Q.get('peer') ? '&peer=' + Q.get('peer') : ''}${BODY ? '&body=1' + keep : ''}`);
+    const keep = ['mirror', 'zones', 'people', 'camera', 'model', 'groove'].filter(k => Q.get(k) != null).map(k => `&${k}=${Q.get(k)}`).join('');
+    history.replaceState(null, '', `?role=${role}&room=${ROOM}${Q.get('peer') ? '&peer=' + Q.get('peer') : ''}${BODY ? '&body=1' : ''}${keep}`);
     resize();
     if (role !== 'cam' && !ctx) { // sound lives on the screen; audio must be created inside the tap for iOS
       initAudio(); await ctx.resume();
       tapVoice = new MultiVoice(new Voice(), new MidiVoice(MIDI_CHANNELS.tap));
+      groove = new Groove(ctx, master, reverbIn, route);
       applyProfile(profIdx, true);
+      setGroove(grooveAuto ? (BODY ? 1 : 0) : +Q.get('groove') || 0);
       setOutput(outIdx);
       tapVoice.shape({ bright: 0.7, space: 0.6, shimmer: 0.1, pan: 0 });
     }
@@ -792,6 +806,8 @@ $('trackBtn').onclick = () => setTracking(!BODY);
 if (BODY) setTracking(true);
 if (role === 'view') $('trackBtn').classList.add('hidden'); // the screen plays whatever the camera sends
 function showCamera(info) { if (info) { $('camBtn').textContent = 'Camera: ' + (info.label || 'default').replace(/\s*\(.*\)$/, '').slice(0, 24); $('camBtn').classList.remove('hidden'); } }
+function setGroove(m) { groove?.setMode(m); $('grooveBtn').textContent = 'Groove: ' + GROOVE_MODES[groove ? groove.mode : 0]; }
+$('grooveBtn').onclick = e => { e.currentTarget.blur(); grooveAuto = false; setGroove((groove?.mode ?? 0) + 1); if (groove?.mode) toast('Groove: ' + GROOVE_MODES[groove.mode], groove.mode === 2 ? 'The beat follows how much you move, and pitch changes land on it.' : 'The more you move, the more of the beat you get. Stop, and it stops.'); };
 $('camBtn').onclick = e => { e.currentTarget.blur(); nextCamera(video, { body: BODY }).then(i => i ? showCamera(i) : toast('Camera', 'This device has only one camera.')).catch(err => toast('Camera', err.message || String(err))); };
 
 // ---------- controls ----------
@@ -827,6 +843,7 @@ function applyProfile(i, silent) {
     else { st.octave = 0; st.voice = new HandPlayer(k, { route, scale: scaleRef, profile }); }
   }
   if (profile.kind === 'techno') { techno.bpm = profile.bpm || 128; techno.start(); }
+  groove?.setProfile(profile);
   if (!silent) toast(profile.name, profile.blurb);
 }
 function setLook(i, pin) {
@@ -857,6 +874,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'm') $('profBtn').click();
   else if (e.key === 'l') $('lookBtn').click();
   else if (e.key === 'c') $('camBtn').click();
+  else if (e.key === 'g') $('grooveBtn').click();
   else if (e.key === 'h') { $('bar').classList.toggle('hidden'); if (showStats) $('statsBtn').click(); } // clean screen for the wall
 });
 window.addEventListener('pagehide', () => panic('page closing'));

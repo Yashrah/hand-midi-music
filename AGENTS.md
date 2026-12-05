@@ -28,4 +28,5 @@ so any experiment can be reverted on its own. Web MIDI needs Chrome, Edge or Fir
 Whole-body mode (`&body=1`, README has the details): `body.js` holds the tracking logic and every threshold (`BODY`);
 it is pure, with no DOM, so `node tests/body.test.mjs` covers it. `bodycam.js` is the browser side: camera choice,
 pose model, viewfinder. Without a camera: `?role=solo&body=1&demo=1`.
+`groove.js` is the beat that movement earns (`FEEL`: tempo and patterns per mode); `node tests/groove.test.mjs`.
 
