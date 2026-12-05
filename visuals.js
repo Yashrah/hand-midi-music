@@ -271,11 +271,12 @@ export function createPainter(gl, NSEG) {
   };
   const paint = program(paintFrag(NSEG)), comp = program(COMP);
   const float = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
-  let tex = [], fbo = [], tw = 0, th = 0, cur = 0, scrollAcc = 0;
+  let tex = [], fbo = [], tw = 0, th = 0, cur = 0, scrollAcc = 0, wipe = true;
   const ZERO = new Float32Array(64);
   function alloc(w, h) {
-    for (const t of tex) gl.deleteTexture(t); for (const f of fbo) gl.deleteFramebuffer(f);
-    tex = []; fbo = []; tw = w; th = h;
+    const old = wipe || !tex.length ? null : { tex, fbo, w: tw, h: th, cur };
+    if (!old) { for (const t of tex) gl.deleteTexture(t); for (const f of fbo) gl.deleteFramebuffer(f); }
+    wipe = false; tex = []; fbo = []; tw = w; th = h;
     for (let i = 0; i < 2; i++) {
       const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
       if (float) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
@@ -287,11 +288,17 @@ export function createPainter(gl, NSEG) {
       gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
       tex.push(t); fbo.push(f);
     }
+    if (old) { // keep the painting when the buffer changes size
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, old.fbo[old.cur]); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fbo[0]);
+      gl.blitFramebuffer(0, 0, old.w, old.h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+      for (const t of old.tex) gl.deleteTexture(t); for (const f of old.fbo) gl.deleteFramebuffer(f);
+    }
+    cur = 0;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
   return {
     float,
-    clear() { tw = 0; },
+    clear() { tw = 0; wipe = true; },
     // s: { look, t, dt, w, h, seg, hand, vel, ctr, col, rip, seat, seatCol, pulse }
     render(s) {
       const L = s.look;

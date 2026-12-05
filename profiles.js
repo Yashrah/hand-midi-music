@@ -1,3 +1,5 @@
+// dyn.attack is the lead voice's envelope time constant in seconds: keep it under ~0.03 or a pinch feels late.
+// dyn.swell (optional) is the slower attack of the harmony voices underneath.
 // Composer / mode profiles. Pure data: pitch material, harmony rule, orchestration, dynamics, visuals.
 // Instruments are GM names from FluidR3_GM (see sampler.js). Add your own profile to PROFILES.
 
@@ -23,7 +25,7 @@ export const PROFILES = [
     base: 50, octaves: 3, root: 2,
     hands: { Right: ['flute', 'celesta', 'violin', 'orchestral_harp'], Left: ['string_ensemble_1', 'cello', 'clarinet', 'french_horn'] },
     harmony: 'quartal', harmonySections: ['string_ensemble_1', 'orchestral_harp'],
-    dyn: { level: 0.45, attack: 0.25, release: 2.2, harmonyLevel: 0.35 },
+    dyn: { level: 0.45, attack: 0.03, swell: 0.3, release: 2.2, harmonyLevel: 0.35 },
     wave: { kind: 'breath' },       // wavy hand -> airy filtered noise
     visual: { hues: [200, 150], sat: 0.35, light: 0.6, speed: 0.15, stroke: 0.9, grain: 0.6, bg: [0.06, 0.07, 0.09] },
   },
@@ -34,7 +36,7 @@ export const PROFILES = [
     base: 48, octaves: 3, root: 0,
     hands: { Right: ['violin', 'oboe', 'flute', 'trumpet'], Left: ['cello', 'french_horn', 'viola', 'bassoon'] },
     harmony: 'triadic', harmonySections: ['string_ensemble_1', 'french_horn', 'contrabass'],
-    dyn: { level: 0.7, attack: 0.03, release: 0.8, harmonyLevel: 0.5 },
+    dyn: { level: 0.7, attack: 0.015, release: 0.8, harmonyLevel: 0.5 },
     wave: { kind: 'tremolo' },      // wavy hand -> tremolo strings
     visual: { hues: [28, 350], sat: 0.8, light: 0.55, speed: 0.6, stroke: 0.5, grain: 0.3, bg: [0.10, 0.06, 0.05] },
   },
@@ -45,7 +47,7 @@ export const PROFILES = [
     base: 45, octaves: 3, root: 9,
     hands: { Right: ['violin', 'celesta', 'flute'], Left: ['cello', 'string_ensemble_1', 'viola'] },
     harmony: 'tintinnabuli', harmonySections: ['celesta', 'string_ensemble_1'],
-    dyn: { level: 0.55, attack: 0.08, release: 3.0, harmonyLevel: 0.45 },
+    dyn: { level: 0.55, attack: 0.02, swell: 0.12, release: 3.0, harmonyLevel: 0.45 },
     wave: { kind: 'bells' },
     visual: { hues: [210, 40], sat: 0.12, light: 0.8, speed: 0.08, stroke: 0.2, grain: 0.15, bg: [0.93, 0.93, 0.95] },
   },
@@ -56,7 +58,7 @@ export const PROFILES = [
     base: 52, octaves: 3, root: 4,
     hands: { Right: ['flute', 'orchestral_harp', 'oboe', 'celesta'], Left: ['string_ensemble_1', 'clarinet', 'french_horn', 'cello'] },
     harmony: 'parallel9', harmonySections: ['orchestral_harp', 'string_ensemble_1'],
-    dyn: { level: 0.5, attack: 0.12, release: 1.6, harmonyLevel: 0.4 },
+    dyn: { level: 0.5, attack: 0.025, swell: 0.18, release: 1.6, harmonyLevel: 0.4 },
     wave: { kind: 'breath' },
     visual: { hues: [185, 280], sat: 0.5, light: 0.62, speed: 0.3, stroke: 0.75, grain: 0.4, bg: [0.05, 0.08, 0.11] },
   },
@@ -104,7 +106,7 @@ export const PROFILES = [
     base: 48, octaves: 3, root: 0,
     hands: { Right: SECTIONS.slice(0, 8), Left: SECTIONS.slice(8) },
     harmony: 'triadic', harmonySections: ['string_ensemble_1'],
-    dyn: { level: 0.6, attack: 0.05, release: 1.0, harmonyLevel: 0.4 },
+    dyn: { level: 0.6, attack: 0.02, release: 1.0, harmonyLevel: 0.4 },
     wave: { kind: 'breath' },
     visual: { hues: [120, 60], sat: 0.6, light: 0.6, speed: 0.5, stroke: 0.5, grain: 0.5, bg: [0.05, 0.05, 0.05] },
   },

@@ -34,6 +34,7 @@ camera ─ MediaPipe hands ─┬─ gestures.js  pinches, fist, wave, beat, spe
 |---|---|
 | `index.html` | shell: camera loop, pitch mapping, HUD, buttons, networking, the original synth and Orb |
 | `gestures.js` | gesture features from 2-D landmarks |
+| `play.js` | **play styles**: pinch, open hand, strike, conduct |
 | `profiles.js` | **modes** as data: scales, harmony rule, instruments per hand, dynamics, default look |
 | `sampler.js` / `orchestra.js` | FluidR3_GM instruments; per-hand player with harmonizer and MIDI mirror |
 | `techno.js` | 16-step drum machine, stabs, drop, tempo from conducting |
@@ -41,6 +42,8 @@ camera ─ MediaPipe hands ─┬─ gestures.js  pinches, fist, wave, beat, spe
 | `visuals.js` | **looks** as data + the WebGL paint engine |
 | `marks.js` | painters: turn the frame's notes and movement into strokes, discs, rings, blocks |
 | `demo.js` | synthetic hands (`?demo=1`) |
+| `take.js` | records what the paint engine is fed each frame (`R`); file format and aspect remapping |
+| `render.html`, `tools/render.mjs` | repaint a take at a surface's resolution; write H.264 or ProRes with ffmpeg |
 | `tests/` | Node tests with stub DOM / MIDI / audio |
 | `shadow-room/` | a separate experiment by another session; it imports `TIP` (gestures.js), `demoResult` (demo.js) and `profileById('takemitsu')` (profiles.js), so keep those stable |
 
@@ -48,6 +51,17 @@ camera ─ MediaPipe hands ─┬─ gestures.js  pinches, fist, wave, beat, spe
 
 Synth (original) · Takemitsu · Dvořák · Pärt · Debussy · Stravinsky · Egyptian (maqam, with quarter-tones) · Techno · Custom.
 Gestures and channel maps are in `README.md`.
+
+## Play styles (`P`)
+
+| Style | How you play | Good for |
+|---|---|---|
+| Pinch | thumb + index pinch holds a note; height is pitch | precise melodies |
+| Open hand | an open hand sings, a fist is silence | long relaxed lines, no finger work |
+| Strike | a downward stroke plays the note at that height; harder is louder; hold still to stop | plucked and percussive sounds, techno stabs |
+| Conduct | the music plays itself, one melody step per beat of the right hand; bigger beats are louder; an open left hand brings in the bass, a fist cuts it off; stop beating and it stops | visitors who don't want to "play notes" |
+
+Any style works with any mode and look.
 
 ## Looks and where they come from
 
@@ -68,6 +82,23 @@ Gestures and channel maps are in `README.md`.
 Why these pairings: Takemitsu wrote pieces after Klee and Redon; Kupka (Czech, like Dvořák) painted fugues;
 Klee and Kandinsky treated painting as polyphony; Albers titled a late print series *Orchestra*.
 
+## From a live performance to the Track 2 files
+
+1. Play live. Press `R` to start and `R` to stop. Two files download: `take-HHMMSS.handtake` (the picture) and `.webm` (the sound).
+2. Render each surface from the same take, so all three stay in sync with the sound:
+
+```
+node tools/render.mjs take.handtake --surface ceiling                 --audio take.webm --out ceiling.mp4
+node tools/render.mjs take.handtake --surface circle --window left    --out circle1.mp4
+node tools/render.mjs take.handtake --surface circle --window right   --out circle2.mp4
+```
+
+The take stores the paint engine's inputs, not pixels, so recording costs nothing live and the render is exact at
+any size. On a wider surface the picture is spread out, not stretched: positions move, discs and strokes keep their
+shape. `--window left|right` gives each circle one half of the picture. Scrolling looks (Weave, Signal) always use
+the whole picture, and show more history on a wider screen. The Orb look cannot be recorded. Measured on the M1 Pro:
+about 0.5 s a frame for the ceiling and 0.2 s for a circle, so a 3-minute piece at 30 fps takes roughly 45 + 20 + 20 minutes.
+
 ## Status
 
 Working and tested in Node: MIDI out, modes, harmonizer, gestures, quarter-tones. Looks were checked by screenshot
@@ -77,7 +108,7 @@ laptop with tracking running, sound quality of the sampled orchestra in a room, 
 ## Next
 
 1. Tune looks and gesture thresholds with real hands.
-2. Record a performance (hand data + notes) and re-render it offline at 3840 × 1560 and 1920 × 1904 for Track 2.
+2. Confirm with NODE staff: file format, frame rate, stereo or 4-channel sound. Then record the real take.
 3. Audio out for the room: 4-channel panning, or stems bounced from Logic.
 4. True 3-D from MediaPipe `worldLandmarks` (palm facing, finger curl) with smoothing.
 5. Conduct mode: a generated phrase that follows the baton hand's tempo and dynamics.

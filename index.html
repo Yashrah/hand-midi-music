@@ -43,6 +43,7 @@
   <button id="scaleBtn">Scale: Pentatonic</button>
   <button id="statsBtn">Stats: on</button>
   <button id="profBtn">Mode: Synth</button>
+  <button id="playBtn">Play: Pinch</button>
   <button id="lookBtn">Look: Orb</button>
   <button id="outBtn">Out: Synth</button>
   <button id="grooveBtn">Groove: off</button>
@@ -72,6 +73,8 @@ import { HandPlayer } from './orchestra.js';
 import { TechnoEngine, TechnoPlayer } from './techno.js';
 import { LOOKS, SEATS, seatHue, createPainter } from './visuals.js';
 import { createMarker } from './marks.js';
+import { createRecorder } from './take.js';
+import { STYLES, gate, Conductor } from './play.js';
 import { demoResult } from './demo.js';
 import { bodyHands, applyZone, demoPoses, bodyStatus } from './body.js';
 import { BodyCam, openCamera, nextCamera } from './bodycam.js';
@@ -113,6 +116,8 @@ const ALL_PROFILES = [SYNTH_PROFILE, ...PROFILES];
 let profIdx = Math.max(0, ALL_PROFILES.findIndex(p => p.id === (Q.get('profile') || '').toLowerCase()));
 let profile = ALL_PROFILES[profIdx];
 let techno = null;
+let styleIdx = Math.max(0, STYLES.findIndex(s => s.id === (Q.get('play') || '').toLowerCase())); // how notes are triggered (play.js)
+const conductor = new Conductor();
 const DEMO = Q.get('demo') === '1'; // synthetic hands instead of a camera
 // body mode (?body=1): whole bodies instead of hands, for people dancing in a room in front of a phone's rear camera. See body.js.
 let BODY = Q.get('body') === '1', bodyCam = null;
@@ -122,7 +127,6 @@ const bodyOpts = { mirror: Q.get('mirror') !== '0', ...(Q.get('zones') ? { zones
 let lookIdx = 0, lookPinned = Q.get('look') != null; // a look chosen by hand (or URL) survives mode changes until Mode is pressed
 if (lookPinned) lookIdx = Math.max(0, LOOKS.findIndex(l => l.id === Q.get('look').toLowerCase()));
 const TOP = 0.12, BOTTOM = 0.88; // playable vertical region (fraction of screen)
-const PINCH_ON = 0.30, PINCH_OFF = 0.45; // thumb–index distance / palm size
 
 let soundIdx = 0, scaleIdx = 0, showStats = true;
 let notes = [];
@@ -325,10 +329,20 @@ function initGL() {
 let painter = null;
 
 let W = 0, H = 0, DPR = 1, GLS = 1;
+// Responsiveness guard: if drawing can't keep up, the picture gets softer rather than the instrument getting slower.
+// Only steps down (a reload restores full resolution), so it can't oscillate.
+let resMul = 1;
+const perf = { ms: 16.7, slowSince: 0 };
+function guardFrameRate(now, dt) {
+  perf.ms += (dt * 1000 - perf.ms) * 0.05;
+  if (perf.ms < 21) { perf.slowSince = 0; return; }          // 48 fps or better
+  perf.slowSince ||= now;
+  if (now - perf.slowSince > 1500 && resMul > 0.45) { resMul *= 0.8; perf.slowSince = 0; perf.ms = 16.7; resize(); }
+}
 function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, 2);
   // the orb is soft, so it doesn't need full resolution; the phone keeps its GPU for hand tracking
-  GLS = role === 'cam' ? 0.6 : Math.min(DPR, 1.5);
+  GLS = (role === 'cam' ? 0.6 : Math.min(DPR, 1.5)) * resMul;
   W = innerWidth; H = innerHeight;
   ui.width = W * DPR; ui.height = H * DPR; g.setTransform(DPR, 0, 0, DPR, 0, 0);
   glc.width = Math.round(W * GLS); glc.height = Math.round(H * GLS);
@@ -451,6 +465,7 @@ function frame(now) {
   ripples.forEach((r, i) => ripBuf.set([r.x, r.y, (now - r.t0) / 1000, r.amp], i * 4));
 
   const dt = Math.min(0.1, (now - lastFrame) / 1000 || 0.016); lastFrame = now;
+  guardFrameRate(now, dt);
   let L = LOOKS[lookIdx];
   if (L.nature) L = natureLook(L, dt, now);
   if (L.fire) L = fireLook(L, dt, now);
@@ -471,8 +486,10 @@ function frame(now) {
     });
     updateSeats(dt, L);
     if (L.scroll && profile.kind === 'techno' && techno) L = { ...L, scroll: 0.8 * techno.bpm / 240 }; // one bar = 0.8 of the screen height
-    painter.render({ marks: L.painter ? markFrame(L, dt, now) : null, look: L, t, dt, w: glc.width, h: glc.height, seg: segBuf, hand: energyBuf, vel: velBuf, ctr: ctrBuf,
-      col: colBuf, rip: ripBuf, seat: seatBuf, seatCol: seatColBuf, pulse });
+    const rs = { marks: L.painter ? markFrame(L, dt, now) : null, look: L, t, dt, w: glc.width, h: glc.height, seg: segBuf, hand: energyBuf, vel: velBuf, ctr: ctrBuf,
+      col: colBuf, rip: ripBuf, seat: seatBuf, seatCol: seatColBuf, pulse };
+    painter.render(rs);
+    rec.push(now, dt, L, lookIdx, rs);
   } else if (prog) {
     gl.useProgram(prog); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, glc.width, glc.height);
     gl.uniform2f(U.uRes, glc.width, glc.height); gl.uniform1f(U.uTime, t); gl.uniform1f(U.uLevel, level);
@@ -560,21 +577,46 @@ function processResults(res, srcW, srcH) {
     st.voice?.shape(d);
     st.voice?.gesture?.(st.g, 1 - clamp01((st.y / H - TOP) / (BOTTOM - TOP)));
 
-    if (st.down && st.g.fist) { st.down = false; st.voice?.off(); }
-    else if (!st.down && pinch < PINCH_ON && !st.g.fist) {
+    const style = meta && STYLES[styleIdx].id === 'open' ? 'pinch' : STYLES[styleIdx].id; // a dancer has no fingers to open: moving the hand is the gate
+    if (style === 'conduct') { conductHand(st, key, now); continue; }
+    const act = gate(style, st, pinch, now);
+    if (act === 'on' || act === 'strike') {
       st.down = true;
       st.idx = noteIndexAt(st.y / H, null);
+      st.voice?.setGain?.(act === 'strike' ? 0.35 + 0.65 * st.g.strength : 1);
       st.voice?.on(notes[st.idx] + st.octave);
-      ripple(st.x, st.y);
-    } else if (st.down && pinch > PINCH_OFF) {
+      ripple(st.x, st.y, act === 'strike' ? 0.5 + st.g.strength : 1);
+    } else if (act === 'off') {
       st.down = false; st.voice?.off();
-    } else if (st.down) {
+    } else if (act === 'follow') {
       const idx = noteIndexAt(st.y / H, st.idx);
       if (idx !== st.idx) { st.idx = idx; st.voice?.move(notes[idx] + st.octave); ripple(st.x, st.y, 0.6); }
     }
   }
+  if (STYLES[styleIdx].id === 'conduct' && conductor.lapsed(now)) silenceHands();   // no beat, no music
   for (const st of Object.values(hands)) { // release voices whose hand disappeared
     if (st.down && now - st.seen > 250) { st.down = false; st.voice?.off(); }
+  }
+}
+// Conduct: the baton hand (right if it is in view, else left) steps the melody on each beat; the other hand, when
+// open, brings in the bass. A fist on either hand cuts that part off.
+const silenceHands = () => { for (const st of Object.values(hands)) if (st.down) { st.down = false; st.voice?.off(); } };
+function conductHand(st, key, now) {
+  const baton = now - hands.Right.seen < 300 ? 'Right' : 'Left', other = hands[baton === 'Right' ? 'Left' : 'Right'];
+  if (key !== baton) { if (st.down && (st.g.fist || st.g.open < 0.3)) { st.down = false; st.voice?.off(); } return; }
+  if (st.g.fist) { if (st.g.fistEdge === 1) silenceHands(); return; }
+  if (!st.g.beat) return;
+  const perOct = SCALES[scaleIdx].steps.length, r = conductor.beat(now, perOct, notes.length), level = 0.3 + 0.7 * st.g.strength;
+  st.down = true; st.idx = r.lead;
+  st.voice?.setGain?.(level); st.voice?.on(notes[r.lead] + st.octave);
+  ripple(st.x, st.y, 0.5 + st.g.strength);
+  clearTimeout(st.passTimer);
+  if (conductor.interval < 1100) st.passTimer = setTimeout(() => { // a passing note halfway to the next beat keeps it flowing
+    if (st.down && st.idx === r.lead && STYLES[styleIdx].id === 'conduct') { st.idx = r.pass; st.voice?.move(notes[r.pass] + st.octave); }
+  }, conductor.interval / 2);
+  if (now - other.seen < 300 && !other.g.fist && other.g.open > 0.4) {
+    other.down = true; other.idx = r.bass;
+    other.voice?.setGain?.(level * 0.9); other.voice?.on(notes[r.bass] + other.octave);
   }
 }
 window.processResults = processResults;
@@ -633,7 +675,7 @@ function broadcast(res) {
     fps: Math.round(stat.fps), inf: r(stat.infer), age: stat.age == null ? null : Math.round(stat.age), b: res.body };
   for (const c of conns) if (c.open) c.send(msg);
 }
-const configMsg = () => ({ t: 'c', s: soundIdx, c: scaleIdx, p: profIdx, k: lookIdx });
+const configMsg = () => ({ t: 'c', s: soundIdx, c: scaleIdx, p: profIdx, k: lookIdx, y: styleIdx });
 function sendConfig() { for (const c of conns) if (c.open) c.send(configMsg()); }
 
 function initViewNet() {
@@ -669,7 +711,7 @@ function onHubData(d) {
       landmarks: d.l.map(a => { const pts = []; for (let i = 0; i < a.length; i += 2) pts.push({ x: a[i], y: a[i + 1] }); return pts; }),
       handedness: d.h.map(n => [{ categoryName: n }]),
     }, d.vw, d.vh);
-  } else if (d.t === 'c') { if (d.p != null && d.p !== profIdx) applyProfile(d.p); if (d.k != null && d.k !== lookIdx) setLook(d.k, true); setSound(d.s); setScale(d.c); }
+  } else if (d.t === 'c') { if (d.y != null && d.y !== styleIdx) setStyle(d.y, true); if (d.p != null && d.p !== profIdx) applyProfile(d.p); if (d.k != null && d.k !== lookIdx) setLook(d.k, true); setSound(d.s); setScale(d.c); }
   else if (d.t === 'q') net.rtt = ema(net.rtt, performance.now() - d.ts, 0.3);
 }
 
@@ -683,6 +725,8 @@ function updateHud() {
   const audioLine = `audio out  ${audio.toFixed(0)} ms${out == null ? ' (buffer only)' : ''} · ` +
     `${ctx ? (ctx.state === 'running' ? 'on' : 'BLOCKED – tap the screen') : 'off'} · level ${(level * 100).toFixed(0)}%\n` +
     (profile.kind !== 'synth' ? `hands      R: ${hands.Right.voice?.status?.() ?? '–'} · L: ${hands.Left.voice?.status?.() ?? '–'}${loadingCount() ? ` · loading ${loadingCount()} instrument(s)` : ''}\n` : '') +
+    (styleIdx ? `play       ${STYLES[styleIdx].name}${STYLES[styleIdx].id === 'conduct' && conductor.last ? ` · ${(60000 / conductor.interval).toFixed(0)} bpm` : ''}\n` : '') +
+    `render     ${(1000 / perf.ms).toFixed(0)} fps · resolution ${(resMul * 100).toFixed(0)}%${rec.active ? ` · REC ${rec.seconds.toFixed(0)} s` : ''}\n` +
     (LOOKS[lookIdx].fire ? `heat       ${'█'.repeat(Math.round(mood.heat * 20)).padEnd(20, '·')} ${(mood.heat * 100).toFixed(0)}%\n` : '') +
     (groove?.mode ? `groove     ${groove.status()}\n` : '') +
     (outIdx ? `midi       ${midi.status.replace(/^MIDI:? ?(→ )?/, '')} · ${midi.sent} sent · ${midi.active.size} held${midi.last ? ' · ' + midi.last : ''}\n` : '');
@@ -853,6 +897,38 @@ function setLook(i, pin) {
   painter?.clear();
 }
 $('lookBtn').onclick = e => { setLook(lookIdx + 1, true); sendConfig(); e.currentTarget.blur(); };
+function setStyle(i, silent) {
+  silenceHands(); conductor.reset();
+  for (const st of Object.values(hands)) st.voice?.setGain?.(1);
+  styleIdx = ((i % STYLES.length) + STYLES.length) % STYLES.length;
+  $('playBtn').textContent = 'Play: ' + STYLES[styleIdx].name;
+  if (!silent) toast(STYLES[styleIdx].name, STYLES[styleIdx].hint);
+}
+$('playBtn').onclick = e => { setStyle(styleIdx + 1); sendConfig(); e.currentTarget.blur(); };
+// ---------- recording a take (R) ----------
+// The picture is recorded as the paint engine's inputs (take.js), the sound as an Opus file. Both download on stop.
+const rec = createRecorder();
+let audioRec = null, recDest = null;
+const save = (blob, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
+function toggleRecord() {
+  if (!rec.active) {
+    if (LOOKS[lookIdx].id === 'orb') return toast('Not recording', 'The Orb look cannot be re-rendered. Pick another look first.');
+    rec.start({ looks: LOOKS.map(l => l.id), aspect: W / H, mode: profile.id, look: LOOKS[lookIdx].id, started: new Date().toISOString() });
+    if (ctx && window.MediaRecorder) {
+      recDest = ctx.createMediaStreamDestination(); analyser.connect(recDest);
+      const parts = [];
+      audioRec = new MediaRecorder(recDest.stream, { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: 256000 });
+      audioRec.ondataavailable = e => parts.push(e.data);
+      audioRec.onstop = () => { save(new Blob(parts, { type: 'audio/webm' }), audioRec.name + '.webm'); analyser.disconnect(recDest); recDest = audioRec = null; };
+      audioRec.start();
+    }
+    return toast('Recording', 'Press R again to stop and save the take.');
+  }
+  const name = 'take-' + new Date().toTimeString().slice(0, 8).replace(/:/g, ''), secs = rec.seconds;
+  save(new Blob([rec.stop()], { type: 'application/octet-stream' }), name + '.handtake');
+  if (audioRec) { audioRec.name = name; audioRec.stop(); }
+  toast('Saved', `${name}.handtake and .webm (${secs.toFixed(0)} s) are in your Downloads folder.`);
+}
 let toastTimer;
 function toast(title, body) {
   const el = $('toast'); el.innerHTML = `<b>${title}</b>${body}`; el.classList.remove('hidden'); el.style.opacity = 1;
@@ -875,6 +951,8 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'l') $('lookBtn').click();
   else if (e.key === 'c') $('camBtn').click();
   else if (e.key === 'g') $('grooveBtn').click();
+  else if (e.key === 'r') toggleRecord();
+  else if (e.key === 'p') $('playBtn').click();
   else if (e.key === 'h') { $('bar').classList.toggle('hidden'); if (showStats) $('statsBtn').click(); } // clean screen for the wall
 });
 window.addEventListener('pagehide', () => panic('page closing'));
@@ -906,7 +984,7 @@ for (const ev of ['pointerup', 'pointercancel', 'pointerleave'])
 
 try { initGL(); } catch (e) { console.error(e); $('msg').textContent = 'Graphics error: ' + e.message; }
 resize();
-applyProfile(profIdx, true); setLook(lookIdx);
+applyProfile(profIdx, true); setLook(lookIdx); setStyle(styleIdx, true);
 requestAnimationFrame(frame);
 if (DEMO && role) start(role);
 </script>
