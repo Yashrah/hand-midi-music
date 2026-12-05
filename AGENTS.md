@@ -13,8 +13,14 @@ Where things go (each is data-first, so most changes are one entry in one file):
 |---|---|
 | A composer / mode (scales, harmony, instruments, default look) | `profiles.js` → `PROFILES` |
 | A visual look (paint behaviour, colours, ground) | `visuals.js` → `LOOKS` |
+| How notes and movement become marks | `marks.js` → `painters` |
 | Gesture thresholds | `gestures.js` constants at the top |
 | MIDI channels / CC mapping | `midi.js` (`MIDI_CHANNELS`, `CC_MAP`), `profiles.js` (`SECTIONS`) |
+
+Overview, art references and roadmap: `PROJECT.md`.
+
+Other sessions work in this folder too (`shadow-room/` is not ours). Stage files by name, never `git add -A`,
+and keep the exports it imports stable: `TIP`, `demoResult`, `profileById`.
 
 Git: `main` is what GitHub Pages serves. Work on a branch, one idea per commit (a look, a mode, a fix),
 so any experiment can be reverted on its own. Web MIDI needs Chrome, Edge or Firefox (not Safari).

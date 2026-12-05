@@ -109,3 +109,17 @@ assert(T.techno.drop === true && T.techno.hatDensity === 0.8, 'techno left fist:
 T.applyProfile(0, true);
 assert(hands.Right.voice.constructor.name === 'MultiVoice' && !T.techno.running, 'back to Synth: MultiVoice, techno stopped');
 console.log(process.exitCode ? 'SOME FAILED' : 'ALL PASSED');
+
+// --- quarter-tones (Egyptian mode) must not strand MIDI notes ---
+{
+  const T = P.__t; P.__t.setOutput(2);
+  T.applyProfile(T.ALL_PROFILES.findIndex(p => p.id === 'egypt'), true);
+  const R = hands.Right.voice; sent.length = 0;
+  const before = M.midi.active.size; // techno one-shots from earlier are still 'held' because the stub clock never fires
+  R.on(51.5); R.move(53); R.off();
+  const on = sent.filter(b => (b[0] & 0xF0) === 0x90).length, off = sent.filter(b => (b[0] & 0xF0) === 0x80).length;
+  assert(on === off && on >= 2 && M.midi.active.size === before, `quarter-tone note: ${on} note-ons, ${off} note-offs, none held`);
+  assert(sent.every(b => Number.isInteger(b[1])), 'MIDI bytes are whole numbers');
+  T.applyProfile(0, true);
+  console.log(process.exitCode ? 'SOME FAILED' : 'ALL PASSED');
+}

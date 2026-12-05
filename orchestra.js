@@ -99,6 +99,13 @@ export class HandPlayer {
   sync() { if (this.m != null) { const m = this.m; this.off(); this.on(m); } else this.off(); } // after an output switch
   idle() { this.wave.set(0, 0.5, 'breath'); }   // hand left the frame
   dispose() { this.off(); this.wave.dispose(); }
+  // every note this hand is sounding, lead first, for the visuals: [{ inst, note }]
+  sounding() {
+    if (this.m == null) return [];
+    const n = this.m + this.octave, out = [{ inst: this.instrument, note: n }];
+    if (this.harmonyOn) this.chord(n).forEach((c, i) => { if (this.harm[i]) out.push({ inst: this.harm[i].voice.instrument, note: c.note }); });
+    return out;
+  }
   // which sections are sounding, for the visuals: [{ inst, level }]
   active() {
     if (this.m == null) return [];

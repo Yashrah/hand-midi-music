@@ -67,6 +67,7 @@ import { sampler, initSampler, loadingCount } from './sampler.js';
 import { HandPlayer } from './orchestra.js';
 import { TechnoEngine, TechnoPlayer } from './techno.js';
 import { LOOKS, SEATS, seatHue, createPainter } from './visuals.js';
+import { createMarker } from './marks.js';
 import { demoResult } from './demo.js';
 const MP_VER = '0.10.14';
 const MP_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}`;
@@ -120,7 +121,7 @@ function buildNotes() {
 }
 buildNotes();
 const midiHz = m => 440 * Math.pow(2, (m - 69) / 12);
-const noteName = m => NAMES[m % 12] + (Math.floor(m / 12) - 1);
+const noteName = m => { const f = Math.floor(m); return NAMES[f % 12] + (m - f >= 0.25 ? '↑' : '') + (Math.floor(f / 12) - 1); }; // ↑ = a quarter-tone sharp
 const noteHue = m => ((m % 12) * 30 + 220) % 360;
 
 function noteIndexAt(yFrac, prev) {
@@ -335,8 +336,28 @@ const velBuf = new Float32Array(4), ctrBuf = new Float32Array(4), colBuf = new F
 const seatBuf = new Float32Array(64), seatColBuf = new Float32Array(48), seatAct = {};
 const SEAT_KEYS = Object.keys(SEATS);
 let lastFrame = 0, pulse = 0;
+const marker = createMarker();
+// what the composition looks need each frame: where each hand is and every note it is sounding (the hand itself is not drawn)
+function markFrame(L, dt, now) {
+  const m = Math.min(W, H), lo = BASE_MIDI - 19, hi = BASE_MIDI + 12 * OCTAVES + 14;
+  const f = { dt, aspect: W / H > 1 ? W / H : 1, px: 1 / Math.min(glc.width, glc.height), events: techno?.running ? techno.events.splice(0) : [],
+    rowY: n => lerp(-0.44, 0.44, clamp01((n - lo) / (hi - lo))),
+    hands: HAND_KEYS.map((k, index) => {
+      const st = hands[k], seen = !!st.pts && now - st.seen < 250, [x, y] = toGL(st.x, st.y);
+      const off = profile.kind === 'synth' ? SOUNDS[soundIdx].octave : 0;
+      const note = st.idx != null ? notes[st.idx] + st.octave + off : 60;
+      const voices = st.down ? (st.voice?.sounding?.() ?? [{ inst: 'synth', note }]) : [];
+      const down = seen && st.down && voices.length > 0, lead = down ? voices[0].note : null;
+      const onset = down && (!st.markDown || st.markNote !== lead);
+      st.markDown = down; st.markNote = lead;
+      return { key: k, index, seen, down, onset, x, y, note: lead ?? note, reg: handReg(st), open: st.dims.bright, speed: st.g.speed, voices };
+    }) };
+  if (techno) techno.events.length = 0;
+  marker.frame(f, L);
+  return marker;
+}
 // mood: what the player is making right now, smoothed. register 0 (low) .. 1 (high), energy 0 (silence) .. 1 (full)
-const mood = { register: 0.5, energy: 0 };
+const mood = { register: 0.5, energy: 0, heat: 0 };  // heat: how much the hands have been moving lately
 const mix3 = (a, b, k) => [lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k)];
 const paletteAt = (pal, x) => { const f = clamp01(x) * (pal.length - 1), i = Math.min(pal.length - 2, Math.floor(f)); return mix3(pal[i], pal[i + 1], f - i); };
 const handReg = st => st.idx != null ? st.idx / Math.max(1, notes.length - 1) : 0.5;
@@ -345,6 +366,15 @@ function updateMood(dt) {
   if (down.length) mood.register = lerp(mood.register, down.reduce((s, st) => s + handReg(st), 0) / down.length, Math.min(1, dt * 1.5));
   const sounding = SEAT_KEYS.reduce((s, i) => s + (seatAct[i] || 0), 0);
   mood.energy = lerp(mood.energy, clamp01(down.length * 0.3 + sounding * 0.15), Math.min(1, dt * (down.length ? 1.2 : 0.4)));
+}
+// fire: movement is fuel. Heat climbs quickly while the hands keep moving or new notes keep coming, and cools slowly when they stop.
+function fireLook(L, dt, now) {
+  let act = 0;
+  for (const k of HAND_KEYS) { const st = hands[k]; if (now - st.seen < 250) act += Math.max(0, st.g.speed - 0.2) * 0.9 + st.g.wave * 0.5 + (st.markDown && st.g.speed > 0.3 ? 0.1 : 0); }
+  const target = clamp01(act / 1.2);  // strolling hands sit near 0.2; it takes both hands working to reach 1
+  mood.heat = lerp(mood.heat, target, Math.min(1, dt * (target > mood.heat ? 0.9 : 0.18)));
+  const h = mood.heat;
+  return { ...L, heat: h, stream: L.stream * (0.5 + 2.5 * h), persist: lerp(0.02, 0.22, h), flow: L.flow * (0.6 + 0.9 * h) };
 }
 // a nature look bends with the mood: still, deep water in silence; a quick bright stream when a lot is sounding
 function natureLook(L, dt, now) {
@@ -408,6 +438,7 @@ function frame(now) {
   const dt = Math.min(0.1, (now - lastFrame) / 1000 || 0.016); lastFrame = now;
   let L = LOOKS[lookIdx];
   if (L.nature) L = natureLook(L, dt, now);
+  if (L.fire) L = fireLook(L, dt, now);
   pulse = Math.max(pulse * Math.pow(0.02, dt), techno?.running ? techno.pulse : 0); if (techno) techno.pulse = 0;
   if (painter && L.id !== 'orb') {
     HAND_KEYS.forEach((k, hi) => {
@@ -424,7 +455,8 @@ function frame(now) {
       else colBuf.set(L.pig ? L.pig[hi] : (hi ? colB : colA), hi * 3);
     });
     updateSeats(dt, L);
-    painter.render({ look: L, t, dt, w: glc.width, h: glc.height, seg: segBuf, hand: energyBuf, vel: velBuf, ctr: ctrBuf,
+    if (L.scroll && profile.kind === 'techno' && techno) L = { ...L, scroll: 0.8 * techno.bpm / 240 }; // one bar = 0.8 of the screen height
+    painter.render({ marks: L.painter ? markFrame(L, dt, now) : null, look: L, t, dt, w: glc.width, h: glc.height, seg: segBuf, hand: energyBuf, vel: velBuf, ctr: ctrBuf,
       col: colBuf, rip: ripBuf, seat: seatBuf, seatCol: seatColBuf, pulse });
   } else if (prog) {
     gl.useProgram(prog); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, glc.width, glc.height);
@@ -441,7 +473,7 @@ function drawUI() {
   g.clearRect(0, 0, W, H);
   g.textBaseline = 'middle';
   const L = LOOKS[lookIdx], dark = L.id !== 'orb' && !L.blend, m = Math.min(W, H);
-  if (L.id !== 'orb' && showStats) { // name the orchestra sections that are sounding, where they sit
+  if (L.id !== 'orb' && showStats && L.seats !== 0) { // name the orchestra sections that are sounding, where they sit
     g.font = '11px ui-monospace, Menlo, monospace'; g.textAlign = 'center';
     SEAT_KEYS.forEach((inst, i) => {
       const v = seatAct[inst] || 0; if (v < 0.05) return;
@@ -452,9 +484,10 @@ function drawUI() {
   }
   HAND_KEYS.forEach((k, hi) => {
     const st = hands[k];
-    if (st.down) {
-      g.font = '600 22px system-ui, sans-serif'; g.fillStyle = L.blend ? 'rgba(20,20,30,.85)' : 'rgba(255,255,255,.95)';
-      g.shadowColor = L.blend ? 'rgba(255,255,255,.5)' : 'rgba(0,0,40,.35)'; g.shadowBlur = 8;
+    if (st.down && (showStats || L.id === 'orb')) {
+      const light = L.id === 'orb' ? false : L.blend === 2 ? L.bg[0] + L.bg[1] + L.bg[2] > 1.5 : !!L.blend;
+      g.font = '600 22px system-ui, sans-serif'; g.fillStyle = light ? 'rgba(20,20,30,.85)' : 'rgba(255,255,255,.95)';
+      g.shadowColor = light ? 'rgba(255,255,255,.5)' : 'rgba(0,0,40,.35)'; g.shadowBlur = 8;
       g.fillText(noteName(notes[st.idx] + st.octave + (profile.kind === 'synth' ? SOUNDS[soundIdx].octave : (st.voice?.octave || 0))), st.x + 20, st.y - 24);
       g.shadowBlur = 0;
     }
@@ -624,6 +657,7 @@ function updateHud() {
   const audioLine = `audio out  ${audio.toFixed(0)} ms${out == null ? ' (buffer only)' : ''} · ` +
     `${ctx ? (ctx.state === 'running' ? 'on' : 'BLOCKED – tap the screen') : 'off'} · level ${(level * 100).toFixed(0)}%\n` +
     (profile.kind !== 'synth' ? `hands      R: ${hands.Right.voice?.status?.() ?? '–'} · L: ${hands.Left.voice?.status?.() ?? '–'}${loadingCount() ? ` · loading ${loadingCount()} instrument(s)` : ''}\n` : '') +
+    (LOOKS[lookIdx].fire ? `heat       ${'█'.repeat(Math.round(mood.heat * 20)).padEnd(20, '·')} ${(mood.heat * 100).toFixed(0)}%\n` : '') +
     (outIdx ? `midi       ${midi.status.replace(/^MIDI:? ?(→ )?/, '')} · ${midi.sent} sent · ${midi.active.size} held${midi.last ? ' · ' + midi.last : ''}\n` : '');
   if (role === 'view') {
     const r = net.remote, live = r && performance.now() - net.lastRx < 1000;

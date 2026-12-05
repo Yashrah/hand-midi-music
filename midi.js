@@ -72,9 +72,10 @@ export function panic(reason = 'panic') {
 // Same interface as the synth Voice, so a hand can drive either or both.
 export class MidiVoice {
   constructor(ch) { this.ch = ch; this.note = null; this.cc = {}; this.lastCC = -Infinity; }
-  on(m) { if (this.held()) noteOff(this.ch, this.note); this.note = m; noteOn(this.ch, m); }
+  on(m) { m = Math.round(m); if (this.held()) noteOff(this.ch, this.note); this.note = m; noteOn(this.ch, m); } // MIDI has no quarter-tones
   held() { return this.note != null && midi.active.has(`${this.ch}:${this.note}`); }
   move(m) {
+    m = Math.round(m);
     if (m === this.note) return;
     const old = this.note; this.note = m;
     noteOn(this.ch, m); if (old != null) noteOff(this.ch, old); // new note first so legato patches glide

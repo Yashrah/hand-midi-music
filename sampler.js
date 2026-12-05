@@ -6,6 +6,8 @@
 const BASE = 'https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM';
 const FLAT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
 const STRIDE = 3;
+// these die away on their own; looping them would repeat the pluck
+const PLUCKED = new Set(['orchestral_harp', 'celesta', 'acoustic_guitar_nylon', 'dulcimer', 'timpani', 'koto', 'sitar', 'pizzicato_strings']);
 const midiHz = m => 440 * Math.pow(2, (m - 69) / 12);
 export const fileName = m => FLAT[m % 12] + (Math.floor(m / 12) - 1); // 60 -> C4, 61 -> Db4
 
@@ -65,7 +67,7 @@ export class SectionVoice {
     const s = c.createBufferSource();
     s.buffer = bank.buffers.get(k);
     s.playbackRate.value = midiHz(m) / midiHz(k);
-    s.loop = true; s.loopStart = Math.min(0.6, s.buffer.duration * 0.3); s.loopEnd = s.buffer.duration * 0.95;
+    s.loop = !PLUCKED.has(this.instrument); s.loopStart = Math.min(0.6, s.buffer.duration * 0.3); s.loopEnd = s.buffer.duration * 0.95;
     s.connect(this.filter); s.start();
     this.src = s; this.key = k;
     return true;

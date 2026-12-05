@@ -17,6 +17,7 @@ export class TechnoEngine {
     this.route = route; this.bpm = 128; this.step = 0; this.next = 0; this.timer = null;
     this.cutoff = 0.4; this.hatDensity = 0.3; this.drop = false; this.bassNote = 33; this.running = false;
     this.waves = { Left: 0, Right: 0 }; this.height = 0.5; this.pulse = 0; // pulse: 1 on each kick, read by the visuals
+    this.events = []; // { t: 'kick' | 'hat' | 'clap' | 'bass' | 'stab', note } since the last frame, drained by the visuals
     const c = sampler.ctx;
     this.master = c.createGain(); this.master.gain.value = 0.9; this.master.connect(sampler.out);
     this.filter = c.createBiquadFilter(); this.filter.type = 'lowpass'; this.filter.Q.value = 6; this.filter.connect(this.master);
@@ -46,12 +47,12 @@ export class TechnoEngine {
     const c = sampler.ctx, spb = 60 / this.bpm / 4, browser = this.route().browser;
     while (this.next < c.currentTime + 0.1) {
       const t = this.next, s = this.step;
-      if (KICK[s]) { this.pulse = 1; if (browser) this.kick(t); else this.midi(DRUM_CH, 36, 0.1); }
+      if (KICK[s]) { this.pulse = 1; this.ev('kick'); if (browser) this.kick(t); else this.midi(DRUM_CH, 36, 0.1); }
       if (!this.drop) {
         const hat = HAT8[s] || (s % 2 === 1 && Math.random() < this.hatDensity) || (this.hatDensity > 0.8 && s % 2 === 0);
-        if (hat) { if (browser) this.burst(t, 7000, 'highpass', HAT8[s] ? 0.07 : 0.035, 0.25); this.midi(DRUM_CH, 42, 0.05, 80); }
-        if (CLAP[s]) { if (browser) { for (let i = 0; i < 3; i++) this.burst(t + i * 0.012, 1500, 'bandpass', 0.12, 0.35); } this.midi(DRUM_CH, 39, 0.1); }
-        if (BASS[s]) this.bass(t, spb * 0.9);
+        if (hat) { this.ev('hat'); if (browser) this.burst(t, 7000, 'highpass', HAT8[s] ? 0.07 : 0.035, 0.25); this.midi(DRUM_CH, 42, 0.05, 80); }
+        if (CLAP[s]) { this.ev('clap'); if (browser) { for (let i = 0; i < 3; i++) this.burst(t + i * 0.012, 1500, 'bandpass', 0.12, 0.35); } this.midi(DRUM_CH, 39, 0.1); }
+        if (BASS[s]) { this.ev('bass', this.bassNote); this.bass(t, spb * 0.9); }
       }
       this.next += spb; this.step = (s + 1) % 16;
     }
@@ -65,7 +66,9 @@ export class TechnoEngine {
     }
     this.midi(BASS_CH, this.bassNote, dur);
   }
+  ev(t, note) { if (this.events.length < 32) this.events.push({ t, note }); }
   stab(m) {
+    this.ev('stab', m);
     const c = sampler.ctx, t = c.currentTime, notes = [m, m + 3, m + 7, m + 10];
     if (this.route().browser) for (const n of notes) {
       const o = c.createOscillator(), g = c.createGain();
