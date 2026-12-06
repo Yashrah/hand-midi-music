@@ -87,13 +87,11 @@ class Duet {
         q.k = o.k = k; this.knots.push(k); if (this.knots.length > 12) this.knots.shift();
         this.rel = clamp01(this.rel + (same ? 0.11 : 0.07)); this.meetings++;
         this.chord(k, 1, this.t0 + at * STEP_S);
-      } else { // alone: it arrives on the far side as a quiet echo
-        const far = this.side[1 - i], ta = t + TRAVEL * STEP_S;
-        if (storm >= 0 || this.gone >= 0) return;
-        if (w.sustain) this.note(w.inst, m, q.v * 0.3, ta, far, 1.2); else this.bank.play(w.inst, m, q.v * 0.3, ta, far, false);
-        if (this.pulses.some(x => x.f !== i && !x.k && n - x.n === TRAVEL)) this.rel = clamp01(this.rel + 0.025); // answered as it arrived
-      }
+      } else if (storm < 0 && this.gone < 0 && this.pulses.some(x => x.f !== i && !x.k && n - x.n === TRAVEL)) this.rel = clamp01(this.rel + 0.025); // answered as it arrived
     });
+    // a gesture nobody met (the other side had this step and the one before to send theirs) arrives on the far side as a quiet echo
+    if (storm < 0 && this.gone < 0) for (const q of this.pulses) if (q.n === n - 1 && !q.k) { const w = CAST[q.c], far = this.side[1 - q.f], ta = t + (TRAVEL - 1) * STEP_S;
+      if (w.sustain) this.note(w.inst, q.m, q.v * 0.3, ta, far, 1.2); else this.bank.play(w.inst, q.m, q.v * 0.3, ta, far, false); }
     if (storm >= 0) return;
     for (const k of this.knots) if (s === k.s && n > k.at + 1) this.chord(k, 0.3 + 0.5 * k.life, t); // the room remembers
     if (s % 8 === 0 && this.rel > 0.15) this.note('cello', 36 + (root + 12 - 0) % 12 + (root < 2 ? 12 : 0), 0.35 + 0.6 * this.rel, t, this.mid, 7);
