@@ -143,11 +143,14 @@ export class Player {
     const t = Math.max(now + 0.005, now + (b - this.beat) * spb), name = S.instruments[inst];
     const short = flags & 1 ? 0.5 : flags & 16 ? 1 : 1 - 0.5 * c.art;               // staccato, tenuto, or as the hands say
     const pk = this.pick(name, flags, (carried ? n[1] : d) * spb * short), plucked = pk.once;
-    if (!this.banks.get(pk.key)?.length || (carried && plucked)) return;            // nor is a struck or plucked note struck again when the playhead lands inside it                                    // no recording of it: no sound, so no picture either
-    const len = Math.max(0.07, d * spb * (plucked ? 1 : short));
+    if (!this.banks.get(pk.key)?.length) return;                                    // no recording of it: no sound, so no picture either
+    // a note the playhead lands inside: not struck or plucked again, and only what is left of its sounding length
+    const stop = carried ? n[0] + n[1] * short : b + d * short;
+    if (carried && (plucked || stop - b < 0.05)) return;
+    const len = Math.max(0.07, plucked ? d * spb : (stop - b) * spb);
     const amp = Math.pow(level, 1.5) * pk.gain * Math.sqrt(cnt) * (flags & 2 ? 1 + 0.3 * c.art : 1) * 0.6;
     const attack = plucked ? 0.003 : Math.min(len * 0.5, ATTACK[sec] * (1 - 0.75 * c.art));
-    this.voice(pk, midi, level, t, len, amp, this.bus[sec].g, attack, plucked ? 0.25 : 0.05 + 0.07 * (1 - c.art), !plucked && d > 1.5 ? b + d * short : null);
+    this.voice(pk, midi, level, t, len, amp, this.bus[sec].g, attack, plucked ? 0.25 : 0.05 + 0.07 * (1 - c.art), !plucked && d > 1.5 ? stop : null);
     this.pending.push({ t, sec, midi, level, dur: plucked ? Math.max(len, 0.15) : len, inst: name, art: pk.art, flags, n: cnt, hold: 0 });
   }
 
