@@ -101,7 +101,7 @@ async function initRelay() {
   await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://unpkg.com/mqtt@5.17.0/dist/mqtt.min.js'; s.onload = ok; s.onerror = no; document.head.append(s); }).catch(() => {});
   if (!self.mqtt) return;
   relay = mqtt.connect('wss://broker.emqx.io:8084/mqtt', { reconnectPeriod: 2000, connectTimeout: 8000, keepalive: 20 });
-  relay.on('connect', () => relay.subscribe(hub ? `handmusic/${ROOM}/+/b` : `zones/${ROOM}/ev`));
+  relay.on('connect', () => relay.subscribe([`handmusic/${ROOM}/+/b`, `zones/${ROOM}/ev`]));
   relay.on('message', (topic, payload) => {
     let d; try { d = JSON.parse(payload.toString()); } catch (e) { return; }
     if (topic.startsWith('zones/')) return onRemote(d);
@@ -111,8 +111,9 @@ async function initRelay() {
 
 async function start() {
   $('go').disabled = true;
+  const relayOn = Q.get('relay') === '1'; initRelay();   // before choosing who sounds, so a screen on another computer can hear the one that already does
   // a panel follows a screen that already sounds in this room; otherwise it makes the sound itself
-  const wantSound = Q.has('sound') ? Q.get('sound') === '1' : PANEL === 'all' || PANEL === 'ceiling' || await new Promise(r => setTimeout(() => r(performance.now() - heard > 1500), 1500));
+  const wantSound = Q.has('sound') ? Q.get('sound') === '1' : PANEL === 'all' || PANEL === 'ceiling' || await new Promise(r => setTimeout(() => r(performance.now() - heard > 1500), relayOn ? 5000 : 1500));
   hub = wantSound;
   if (hub) {
     ctx = new AudioContext({ latencyHint: 'interactive' });
@@ -129,7 +130,6 @@ async function start() {
     } else setInterval(() => { if (ctx.state !== 'running') return; const now = ctx.currentTime; engine.update(people(now), now); engine.tick(now); }, 12);
     setInterval(() => send({ hb: 1, w: Date.now(), look }), 500);
   }
-  initRelay();
   $('start').classList.add('hidden');
   requestAnimationFrame(frame);
 }
