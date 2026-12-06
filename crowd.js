@@ -15,8 +15,10 @@ export const CROWD = {
   nearLerp: 0.2,      // smoothing of the apparent size per frame
   seen: 0.3,          // keypoint score that counts as seen
   moveTau: 0.3,       // s, smoothing of one person's movement
-  moveMin: 0.15,      // torso lengths per second (mean over joints) below which someone counts as still
-  moveFull: 1.0,      // ...and where the energy is full
+  lagTau: 0.15,       // s, each joint is compared with its own position smoothed over this long
+  jitterPx: 2,        // px at 640 wide: keypoint wobble this small is not movement
+  moveMin: 0.2,       // torso lengths per second (mean over joints) below which someone counts as still
+  moveFull: 0.5,      // ...and where the energy is full
   upTau: 0.4,         // s, energy rises this fast
   downTau: 1.5,       // s, and falls this slowly
 };
@@ -58,12 +60,21 @@ export class Crowd {
     const take = (p, q) => {
       if (p.k) {
         const pdt = Math.min(0.5, Math.max(1 / 120, (nowMs - p.at) / 1000));
+        // speed = how far each joint is ahead of its own smoothed position (lag = speed x lagTau). Differences
+        // between two raw frames are mostly keypoint jitter, which grows with the frame rate and with distance.
+        const dead = o.jitterPx * Math.max(vw, vh) / 640, a = ease(pdt, o.lagTau);
         let s = 0, n = 0;
-        for (let i = 0; i < 13; i++) if (p.k[i].v >= o.seen && q.k[i].v >= o.seen) { s += dist(p.k[i], q.k[i]); n++; }
-        const speed = n ? s / n / Math.max(p.T, q.T) / pdt : 0;
+        for (let i = 0; i < 13; i++) {
+          const f = p.f[i], k = q.k[i];
+          if (k.v < o.seen) continue;
+          if (f.v) { s += Math.max(0, dist(f, k) - dead); n++; f.x += (k.x - f.x) * a; f.y += (k.y - f.y) * a; }
+          else { f.x = k.x; f.y = k.y; f.v = 1; }
+        }
+        const speed = n ? s / n / Math.max(p.T, q.T) / o.lagTau : 0;
         p.move += (speed - p.move) * ease(pdt, o.moveTau);
       }
       p.near = p.near ? p.near + (q.T - p.near) * o.nearLerp : q.T;
+      p.f ||= q.k.map(k => ({ x: k.x, y: k.y, v: k.v >= o.seen ? 1 : 0 }));
       p.l = q.l; p.k = q.k; p.c = q.c; p.T = q.T; p.at = nowMs;
     };
     const add = q => { const p = { id: this.nextId++, st: {}, move: 0, near: 0, k: null }; take(p, q); P.push(p); live.push(p); };

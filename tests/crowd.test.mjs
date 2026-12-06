@@ -94,6 +94,14 @@ const dance = (t, amp = 20) => amp * Math.sin(t * 2 * Math.PI * 1.5);
   const c3 = new Crowd();
   const jit = run(c3, 3, (t, i) => [person(320, 80), person(120, 45, (i % 2) * 0.6)]);
   ok(jit.energy < 0.05, `keypoint jitter on a still person: energy ${jit.energy.toFixed(2)}`);
+  // random wobble on every joint (1.5 px, as the pose model gives) at 30 and at 10 packets a second
+  let sd = 7; const rnd = () => ((sd = (sd * 1664525 + 1013904223) >>> 0) / 2 ** 32 - 0.5) * 2;
+  const shaky = (cx, T) => person(cx, T).map((v, i) => i % 3 === 2 ? v : v + rnd() * 2.6 / (i % 3 ? VH : VW));
+  for (const fps of [30, 10]) {
+    const c4 = new Crowd(); let r, peak = 0;
+    for (let i = 0; i < fps * 6; i++) { r = c4.update([shaky(320, 80), shaky(120, 45), shaky(520, 45)], VW, VH, i * 1000 / fps); peak = Math.max(peak, r.energy ?? 0); }
+    ok(peak < 0.05, `wobbling joints on still people at ${fps} fps: energy stays ${peak.toFixed(2)}`);
+  }
 }
 
 // --- 7. the mix: energy sets how many stems play and stillness hushes them ---
