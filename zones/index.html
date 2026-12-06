@@ -66,7 +66,9 @@ const events = [], byId = new Map();
 let ctx = null, sound = null, engine = null, hub = false, clock = () => performance.now() / 1000, demoT0 = 0, lastPhase = '';
 const chan = 'BroadcastChannel' in self ? new BroadcastChannel('zones-' + ROOM) : null;
 let relay = null;
-const send = m => { chan?.postMessage(m); if (relay?.connected) relay.publish(`zones/${ROOM}/ev`, JSON.stringify(m), { qos: 0 }); };
+// through the relay, everything sent in one step travels as one message: the public broker drops messages that come in bursts
+const outbox = [];
+const send = m => { chan?.postMessage(m); if (!relay?.connected) return; if (!outbox.length) queueMicrotask(() => relay.publish(`zones/${ROOM}/ev`, JSON.stringify(outbox.splice(0)), { qos: 0 })); outbox.push(m); };
 function onEvent(e) {
   if (e.cut) { sound.cut(e.cut, e.t); const o = byId.get(e.cut); if (o) o.cutAt = e.t; send({ cut: e.cut, w: wall(e.t) }); return; }
   sound.play(e); events.push(e); byId.set(e.id, e);
@@ -112,7 +114,7 @@ async function initRelay() {
   relay.on('connect', () => relay.subscribe([`handmusic/${ROOM}/+/b`, `zones/${ROOM}/ev`]));
   relay.on('message', (topic, payload) => {
     let d; try { d = JSON.parse(payload.toString()); } catch (e) { return; }
-    if (topic.startsWith('zones/')) return onRemote(d);
+    if (topic.startsWith('zones/')) return [].concat(d).forEach(onRemote);
     if (d.t === 'b') cams.set(topic.split('/')[2], { p: d.p || (d.l ? [d.l] : []), at: performance.now() });
   });
 }
