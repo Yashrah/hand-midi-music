@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Duet across the room</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #cfd3dc; font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; display: grid; place-items: center; }
+  #stage.all { grid-template: 46vh 50vh / 1fr 1fr; padding: 1vh; gap: 1vh; }
+  #stage.all #ceiling { grid-column: 1 / 3; }
+  canvas { width: 100%; height: 100%; min-height: 0; min-width: 0; object-fit: contain; display: block; }
+  #hud { position: fixed; left: 10px; bottom: 8px; white-space: pre; text-shadow: 0 0 4px #000; pointer-events: none; }
+  #start { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.75); cursor: pointer; font-size: 20px; }
+  .hide { display: none !important; }
+</style>
+</head>
+<body>
+<div id="stage"></div><div id="hud"></div><div id="start"><div id="startMsg">Loading instruments…</div></div>
+<script type="module">
+// Two people, one at each circular screen. A gesture leaves its side as a note and crosses the ceiling. Two
+// gestures sent at the same moment meet in the middle and tie a knot: a held chord, which the room then
+// keeps playing on every pass of the 4-bar loop. Knots fade unless the two keep meeting. When the two are
+// as close as they can get, the music turns (a storm of 4 bars), every tie is cut, one of the two fades
+// away, and someone new, another colour and another instrument, arrives on that side: the next movement.
+import { Bank, Speakers } from './audio.js';
+import { BPM, STEPS, STEP_S, CHORDS, CHORD_NAMES, ladder } from './engine.js';
+import { relay, CamVisitor } from './net.js';
+
+const Q = new URLSearchParams(location.search), num = (k, d) => Q.has(k) && isFinite(+Q.get(k)) ? +Q.get(k) : d;
+const role = Q.get('role') || 'demo', panel = Q.get('panel') || 'all', roomId = Q.get('room') || 'node';
+const res = num('res', panel === 'all' ? 0.33 : 0.5), TRAVEL = num('travel', 4); // steps a gesture takes to cross
+const relayQ = Q.get('relay'), relayOn = role === 'live' || (relayQ && relayQ !== '0');
+const relayUrls = relayQ && relayQ !== '1' && relayQ !== '0' ? relayQ.split(',') : null;
+const clamp01 = v => Math.max(0, Math.min(1, v)), mix = (a, b, k) => a + (b - a) * k;
+// player 0 stands at circle1 (left speakers), player 1 at circle2 (right speakers)
+const CAST = [{ inst: 'orchestral_harp', range: [62, 86], sustain: false, color: [255, 170, 90] },
+              { inst: 'flute', range: [69, 91], sustain: true, color: [110, 215, 255] },
+              { inst: 'french_horn', range: [50, 67], sustain: true, color: [255, 100, 130] },
+              { inst: 'string_ensemble_1', range: [62, 81], sustain: true, color: [140, 235, 150] }];
+const OUT = [[0, 2], [1, 3]], STORM = 32, GAP = 16; // steps the storm lasts; steps a side stays empty after the cut
+const rgba = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${Math.max(0, a)})`;
+
+// ---------- the music ----------
+class Duet {
+  constructor(ctx, bank, sp) {
+    Object.assign(this, { ctx, bank, sp });
+    this.side = OUT.map(o => { const g = ctx.createGain(); o.forEach(i => g.connect(sp.in[i])); return g; });
+    this.who = [0, 1]; this.vis = [1, 1]; this.storm = -1; this.gone = -1; this.back = 0; this.leaver = 1; this.cuts = []; this.move = 1; this.m0 = 0;
+    this.mid = ctx.createGain(); sp.in.forEach(n => this.mid.connect(n));
+    this.rel = 0; this.pulses = []; this.knots = []; this.meetings = 0; this.next = 0; this.last = [null, null];
+    this.t0 = ctx.currentTime + 0.25; this.at = performance.now();
+    this.drone = bank.play('cello', 38, 0.5, this.t0, this.mid, true);
+  }
+  pos() { return Math.max(0, (this.ctx.currentTime - this.t0) / STEP_S); }
+  note(inst, m, vel, t, dest, steps) { const v = this.bank.play(inst, m, vel, t, dest, true); this.bank.release(v, t + steps * STEP_S, 0.25); }
+  tick(P) { // P: two players, each { h, hL, hR, e }
+    const now = performance.now(), dt = (now - this.at) / 1000; this.at = now; this.P = P;
+    this.rel *= Math.pow(0.5, dt / 25);
+    for (const i of [0, 1]) this.vis[i] = clamp01(this.vis[i] + (i === this.gone ? -dt / 3 : dt / 3));
+    for (const k of this.knots) k.life *= Math.pow(0.5, dt / (15 + 75 * this.rel));
+    this.knots = this.knots.filter(k => k.life > 0.08);
+    while (this.t0 + this.next * STEP_S < this.ctx.currentTime + 0.12) { this.step(this.next, this.t0 + this.next * STEP_S); this.next++; }
+    const p = this.pos(); this.pulses = this.pulses.filter(q => p - q.n < TRAVEL * 2);
+  }
+  step(n, t) {
+    const s = n % STEPS, storm = this.storm >= 0 ? n - this.storm : -1, bar = storm >= 0 ? [1, 2, 3, 3][Math.min(3, storm >> 3)] : s >> 3, root = CHORDS[bar][0];
+    if (storm < 0 && this.gone < 0 && this.rel > 0.9 && s === 0) { this.storm = n; return this.step(n, t); }
+    if (storm >= STORM) return this.sever(n, t);
+    if (this.gone >= 0 && n >= this.back) { this.who[this.gone] = [0, 1, 2, 3].find(c => !this.who.includes(c) && c !== this.left); this.gone = -1; this.move++; this.m0 = n; }
+    if (storm >= 0) { const k = storm / STORM, l = ladder(bar, [69, 84]); // the storm: low strings on every step, horns, violins climbing
+      this.note('cello', 36 + root % 12 + (root < 2 ? 12 : 0) - (storm % 2 ? 0 : 0), 0.5 + 0.5 * k, t, this.mid, 0.9);
+      this.note('string_ensemble_1', l[Math.min(l.length - 1, storm >> 2) % l.length], 0.3 + 0.6 * k, t, this.mid, 0.9);
+      if (storm % 4 === 0) for (const m of ladder(bar, [50, 62]).slice(0, 3)) this.note('french_horn', m, 0.4 + 0.5 * k, t, this.mid, 3.8); }
+    if (n > 0 && n % 12 === 0) { this.bank.release(this.drone, t, 0.5); this.drone = this.bank.play('cello', 38, 0.5, t, this.mid, true); }
+    this.who.forEach((c, i) => {
+      if (i === this.gone) return;
+      const w = CAST[c], v = this.P[i], lad = ladder(bar, w.range), m = lad[Math.min(lad.length - 1, Math.floor(v.h * lad.length))];
+      if (!(v.e > 0.25) || (s % 2 && this.last[i] === m)) return;
+      this.last[i] = m;
+      const q = { f: i, c, n, m, y: v.h, v: 0.5 + 0.5 * v.e, k: null }; this.pulses.push(q);
+      if (w.sustain) this.note(w.inst, m, q.v, t, this.side[i], 1.6); else this.bank.play(w.inst, m, q.v, t, this.side[i], false);
+      const o = this.pulses.findLast(x => x.f !== i && !x.k && n - x.n <= 1);
+      if (o) { // sent together: they meet on the way and tie a knot
+        const at = (n + o.n) / 2 + TRAVEL / 2, same = Math.abs(q.y - o.y) < 0.12;
+        const k = { at, s: Math.round(at) % STEPS, y: (q.y + o.y) / 2, x: 0.5 + (i ? -1 : 1) * (o.n - n) / (2 * TRAVEL), m: [q.m, o.m], same, life: 1, ya: i ? o.y : q.y, yb: i ? q.y : o.y, ca: this.who[0], cb: this.who[1] };
+        q.k = o.k = k; this.knots.push(k); if (this.knots.length > 12) this.knots.shift();
+        this.rel = clamp01(this.rel + (same ? 0.11 : 0.07)); this.meetings++;
+        this.chord(k, 1, this.t0 + at * STEP_S);
+      } else { // alone: it arrives on the far side as a quiet echo
+        const far = this.side[1 - i], ta = t + TRAVEL * STEP_S;
+        if (storm >= 0 || this.gone >= 0) return;
+        if (w.sustain) this.note(w.inst, m, q.v * 0.3, ta, far, 1.2); else this.bank.play(w.inst, m, q.v * 0.3, ta, far, false);
+        if (this.pulses.some(x => x.f !== i && !x.k && n - x.n === TRAVEL)) this.rel = clamp01(this.rel + 0.025); // answered as it arrived
+      }
+    });
+    if (storm >= 0) return;
+    for (const k of this.knots) if (s === k.s && n > k.at + 1) this.chord(k, 0.3 + 0.5 * k.life, t); // the room remembers
+    if (s % 8 === 0 && this.rel > 0.15) this.note('cello', 36 + (root + 12 - 0) % 12 + (root < 2 ? 12 : 0), 0.35 + 0.6 * this.rel, t, this.mid, 7);
+    if (s % 8 === 0 && this.rel > 0.45) { const l = ladder(bar, [50, 64]); for (const m of [l[1], l[3]]) this.note('french_horn', m, (this.rel - 0.45) * 0.9, t, this.mid, 7.5); }
+    if (this.rel > 0.7 && s % 2 === 0) { const l = ladder(bar, [62, 86]); this.bank.play('orchestral_harp', l[(s * 3 >> 1) % l.length], (this.rel - 0.7) * 1.2, t, this.mid, false); }
+  }
+  sever(n, t) { // every tie is cut on one hit; one side empties; someone new comes after GAP steps
+    this.note('cello', 38, 1, t, this.mid, 6); for (const m of [50, 57, 62]) this.note('french_horn', m, 0.9, t, this.mid, 3);
+    ladder(0, [57, 86]).reverse().forEach((m, i) => this.bank.play('orchestral_harp', m, 0.8, t + i * 0.05, this.mid, false));
+    this.cuts = this.knots.map(k => ({ ...k, t: n })); this.knots = []; this.pulses = []; this.rel = 0; this.storm = -1;
+    this.gone = this.leaver; this.left = this.who[this.gone]; this.leaver = 1 - this.leaver; this.back = n + GAP;
+  }
+  chord(k, vel, t) {
+    const fit = m => { while (m > 81) m -= 12; while (m < 57) m += 12; return m; };
+    this.note('string_ensemble_1', fit(k.m[0]), vel * 0.8, t, this.mid, 5);
+    this.note('string_ensemble_1', fit(k.same ? k.m[1] - 12 : k.m[1]), vel * 0.8, t, this.mid, 5);
+    if (k.same) this.bank.play('orchestral_harp', fit(k.m[0]) + 12 > 86 ? fit(k.m[0]) : fit(k.m[0]) + 12, vel * 0.7, t, this.mid, false);
+  }
+  state() { const p = this.pos(); this.cuts = this.cuts.filter(k => p - k.t < 12);
+    return { p, P: this.P, rel: this.rel, meetings: this.meetings, move: this.move, cuts: this.cuts,
+    col: this.who.map(c => CAST[c].color), vis: this.vis, storm: this.storm >= 0 ? clamp01((p - this.storm) / STORM) : 0,
+    pulses: this.pulses.map(q => ({ f: q.f, c: q.c, n: q.n, y: q.y, v: q.v, k: q.k && { at: q.k.at, y: q.k.y, x: q.k.x } })),
+    knots: this.knots.map(({ m, ...k }) => k) }; }
+}
+
+// ---------- two stand-in players (each movement: alone, answering, together, mirroring until the cut) ----------
+function demo(p, m0) {
+  const t = (p - m0) * STEP_S, st = Math.floor(p), wave = (f, ph) => 0.5 + 0.42 * Math.sin(p * STEP_S * f + ph);
+  const hit = (every, off) => st % every === off ? 1 : 0;
+  const A = { h: wave(0.55, 0), e: 0 }, B = { h: wave(0.41, 2), e: 0 };
+  let phase;
+  if (t < 9) { phase = 'left alone'; A.e = hit(4, 0); }
+  else if (t < 18) { phase = 'right alone'; B.e = hit(4, 0); }
+  else if (t < 30) { phase = 'answering each other'; A.e = hit(8, 0); B.e = hit(8, 4); }
+  else if (t < 48) { phase = 'moving together'; A.e = hit(4, 0); B.e = hit(4, 0); }
+  else { phase = 'mirroring'; B.h = A.h; A.e = B.e = hit(2, 0); }
+  for (const v of [A, B]) { v.hR = v.h; v.hL = v.h * 0.6 + 0.1; }
+  return { P: [A, B], phase };
+}
+
+// ---------- the pictures ----------
+const pulseAt = (q, a) => { // a: 0 at its own side .. 1 at the far side; returns across (0 left .. 1 right) and height
+  const x = q.f ? 1 - a : a; if (!q.k) return { x, y: q.y };
+  const kx = q.k.x, ka = q.f ? 1 - kx : kx, u = a < ka ? a / ka : 1;
+  return { x: a < ka ? x : kx, y: mix(q.y, q.k.y, u * u * (3 - 2 * u)), tied: a >= ka };
+};
+class Ceiling {
+  constructor(cv) { this.cv = cv; this.g = cv.getContext('2d'); this.g.fillStyle = '#03040a'; this.g.fillRect(0, 0, cv.width, cv.height); }
+  draw(S) {
+    const g = this.g, W = this.cv.width, H = this.cv.height, mx = W * 0.03, my = H * 0.12, u = H / 100;
+    const X = x => mx + x * (W - 2 * mx), Y = y => H - my - y * (H - 2 * my);
+    g.globalCompositeOperation = 'source-over'; g.fillStyle = `rgba(${3 + 22 * S.storm | 0},4,10,0.05)`; g.fillRect(0, 0, W, H); // old light fades slowly
+    g.globalCompositeOperation = 'lighter'; g.lineCap = 'round';
+    const glow = (x, y, r, c, a) => { const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, rgba(c, a)); gr.addColorStop(1, rgba(c, 0)); g.fillStyle = gr; g.fillRect(x - r, y - r, 2 * r, 2 * r); };
+    const shake = () => S.storm ? (Math.random() - 0.5) * u * 5 * S.storm : 0;
+    // a tie: one thread from each side into the knot, in each person's colour. open: 0 whole .. 1 fully pulled back after a cut
+    const tie = (k, a, open) => { for (const [x0, y0, c] of [[0, k.ya, CAST[k.ca].color], [1, k.yb, CAST[k.cb].color]]) {
+      const x1 = mix(k.x, x0, open), y1 = mix(k.y, y0, open) + (open ? Math.sin(open * 9 + x0) * 0.08 : 0);
+      g.strokeStyle = rgba(c, a); g.beginPath(); g.moveTo(X(x0), Y(y0));
+      g.bezierCurveTo(X(mix(x0, x1, 0.5)), Y(y0) + shake(), X(mix(x0, x1, 0.6)), Y(y1) + shake(), X(x1), Y(y1) + shake()); g.stroke(); } };
+    if (S.rel > 0.02) glow(W / 2, H / 2, H * (0.3 + 0.5 * S.rel), S.storm ? [255, 90, 80] : [150, 120, 200], 0.02 * S.rel + 0.03 * S.storm);
+    S.col.forEach((c, i) => { const v = S.P[i]; glow(X(i), Y(v.h), u * (6 + 14 * v.e), c, (0.1 + 0.3 * v.e) * S.vis[i]); });
+    for (const q of S.pulses) {
+      const a = (S.p - q.n) / TRAVEL; if (a < 0 || a > 1) continue;
+      const pt = pulseAt(q, a); if (pt.tied) continue;
+      const c = CAST[q.c].color, x = X(pt.x), y = Y(pt.y);
+      glow(x, y, u * (2.5 + 3 * q.v), c, q.k ? 0.5 : 0.35 * (1 - a * 0.7)); g.fillStyle = rgba(c, 0.9); g.beginPath(); g.arc(x, y, u * 0.5, 0, 7); g.fill();
+    }
+    g.lineWidth = u * 0.35;
+    for (const k of S.knots) {
+      if (S.p < k.at) continue;
+      const since = Math.min(S.p - k.at, ((S.p - k.s) % STEPS + STEPS) % STEPS), flash = S.storm ? 0.5 + 0.5 * Math.random() : Math.exp(-since / 3);
+      const c = k.same ? [255, 245, 215] : [225, 185, 255], x = X(k.x), y = Y(k.y);
+      tie(k, (0.04 + 0.2 * flash) * k.life, 0);
+      glow(x, y, u * (3 + 9 * flash) * (0.6 + 0.4 * k.life), c, (0.08 + 0.4 * flash) * k.life);
+      g.strokeStyle = rgba(c, 0.4 * flash * k.life); g.beginPath(); g.arc(x, y, u * (2 + since * 4), 0, 7); g.stroke();
+    }
+    for (const k of S.cuts) { const a = (S.p - k.t) / 10; if (a < 1) { tie(k, 0.25 * (1 - a), Math.min(1, a * 1.6));
+      if (a < 0.12) glow(X(k.x), Y(k.y), u * 30 * (a / 0.12 + 0.3), [255, 255, 255], 0.3 * (1 - a / 0.12)); } }
+  }
+}
+class Circle { // what one person sees: the other person, and how close the two have become
+  constructor(cv, me) { this.cv = cv; this.g = cv.getContext('2d'); this.me = me; }
+  draw(S) {
+    const g = this.g, W = this.cv.width, H = this.cv.height, cx = W / 2, cy = H / 2, R = Math.min(W, H) / 2, me = this.me, ot = 1 - me;
+    const cm = S.col[me], co = S.col[ot], vo = S.P[ot], vm = S.P[me], ao = S.vis[ot], am = S.vis[me];
+    g.globalCompositeOperation = 'source-over'; g.fillStyle = 'rgba(2,3,8,0.18)'; g.fillRect(0, 0, W, H);
+    g.save(); g.beginPath(); g.arc(cx, cy, R, 0, 7); g.clip(); g.globalCompositeOperation = 'lighter';
+    const orb = (x, y, r, c, a) => { const gr = g.createRadialGradient(x, y, r * 0.2, x, y, r); gr.addColorStop(0, rgba(c, a)); gr.addColorStop(0.8, rgba(c, a * 0.35)); gr.addColorStop(1, rgba(c, 0)); g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
+    const gap = (1 - S.rel) * R * 0.62, r0 = R * (0.3 + 0.12 * S.rel), dir = me ? 1 : -1; // the other comes in from the far side of the room
+    const ox = cx - dir * gap * 0.5, sx = cx + dir * gap * 0.5, oy = cy + (0.5 - vo.h) * R * 0.5, sy = cy + (0.5 - vm.h) * R * 0.5;
+    orb(ox, oy, r0 * (1 + 0.25 * vo.e), co, (0.3 + 0.3 * vo.e) * ao); orb(sx, sy, r0 * 0.8 * (1 + 0.25 * vm.e), cm, (0.14 + 0.2 * vm.e) * am);
+    if (S.storm) orb(cx, cy, R, [255, 70, 60], 0.12 * S.storm * (0.6 + 0.4 * Math.random()));
+    for (const [h, k] of [[vo.hL, -1], [vo.hR, 1]]) orb(ox + k * r0 * 0.9, cy + (0.5 - h) * R * 1.1, R * 0.05, co, 0.7 * ao); // their two hands
+    for (const q of S.pulses) {
+      const a = (S.p - q.n) / TRAVEL;
+      if (q.f === ot && a > 0.8 && a < 2) { g.strokeStyle = rgba(q.k ? [240, 220, 255] : CAST[q.c].color, (2 - a) * 0.6); g.lineWidth = R * 0.012; g.beginPath(); g.arc(ox, oy, R * (a - 0.8) * 0.8, 0, 7); g.stroke(); } // theirs arriving
+      if (q.f === me && a >= 0 && a < 0.6) { g.strokeStyle = rgba(CAST[q.c].color, 0.5 * (1 - a / 0.6)); g.lineWidth = R * 0.01; g.beginPath(); g.arc(cx, cy, R * (1 - a * 0.9), 0, 7); g.stroke(); } // yours leaving
+    }
+    S.knots.forEach((k, i) => { if (S.p < k.at) return; // every knot still held, on a ring around the two
+      const since = ((S.p - k.s) % STEPS + STEPS) % STEPS, flash = Math.exp(-since / 3), ang = k.s / STEPS * Math.PI * 2 - Math.PI / 2;
+      orb(cx + Math.cos(ang) * R * 0.86, cy + Math.sin(ang) * R * 0.86, R * (0.03 + 0.05 * flash), k.same ? [255, 245, 215] : [225, 185, 255], (0.25 + 0.6 * flash) * k.life); });
+    const ang = (S.p % STEPS) / STEPS * Math.PI * 2 - Math.PI / 2; g.strokeStyle = 'rgba(255,255,255,0.25)'; g.lineWidth = R * 0.004;
+    g.beginPath(); g.moveTo(cx + Math.cos(ang) * R * 0.82, cy + Math.sin(ang) * R * 0.82); g.lineTo(cx + Math.cos(ang) * R * 0.9, cy + Math.sin(ang) * R * 0.9); g.stroke();
+    g.restore();
+  }
+}
+
+// ---------- the page ----------
+const stage = document.getElementById('stage'), hud = document.getElementById('hud'), startEl = document.getElementById('start');
+const mk = (id, w, h) => { const c = document.createElement('canvas'); c.id = id; c.width = Math.round(w * res); c.height = Math.round(h * res); stage.appendChild(c); return c; };
+const views = []; if (panel === 'all') stage.className = 'all';
+if (panel === 'all' || panel === 'ceiling') views.push(new Ceiling(mk('ceiling', num('ceilw', 3840), num('ceilh', 1600))));
+if (panel === 'all' || panel === 'circle1') views.push(new Circle(mk('circle1', 1920, 1904), 0));
+if (panel === 'all' || panel === 'circle2') views.push(new Circle(mk('circle2', 1920, 1904), 1));
+const chan = new BroadcastChannel('duet-' + roomId);
+let S = null, hudOn = Q.get('hud') !== '0';
+(function loop() { if (S) for (const v of views) v.draw(S); requestAnimationFrame(loop); })();
+
+if (role === 'view') { // a silent screen: follows the sound page (same browser, or relay=1 on both for other computers)
+  startEl.classList.add('hide'); let base = null;
+  const take = d => { base = { S: d, at: performance.now() }; };
+  chan.onmessage = e => take(e.data);
+  if (relayOn) relay(roomId, relayUrls, [['duet', 's']], (name, d) => take(d)).catch(e => { hud.textContent = String(e.message); });
+  setInterval(() => { if (base) S = { ...base.S, p: base.S.p + (performance.now() - base.at) / 1000 / STEP_S }; }, 16);
+} else {
+  const ctx = new AudioContext({ latencyHint: 'interactive' }), real = Q.get('sound') !== 'fluid', bank = new Bank(ctx, { real });
+  const loading = Promise.all([bank.load('orchestral_harp', [57, 87]), bank.load('flute', [66, 93]), bank.load('string_ensemble_1', [54, 84]),
+    bank.load('french_horn', [48, 66]), bank.load('cello', [36, 48])]);
+  let duet = null, sp = null, net = null, sendQ = 0, phase = '';
+  const hand = [0, 1].map(() => ({ on: false, h: 0.5, e: 0 })); // a player taken over by mouse or keys
+  const cams = role === 'live' ? [new CamVisitor(), new CamVisitor()] : null, camNames = [Q.get('camL') || 'left', Q.get('camR') || 'right'];
+  if (relayOn) relay(roomId, relayUrls, cams ? camNames.map(n => [n, 'b']) : [], (name, d) => cams?.[camNames.indexOf(name)]?.onFrame(d)).then(n => { net = n; }).catch(() => {});
+  loading.then(() => { document.getElementById('startMsg').textContent = 'Click to start the sound'; if (Q.get('autostart') === '1') begin(); });
+  async function begin() { if (duet) return; await loading; await ctx.resume();
+    sp = new Speakers(ctx, { want: num('speakers', 0), order: (Q.get('order') || '0,1,2,3').split(',').map(Number), reverb: num('reverb', 0.3) });
+    sp.master.gain.value *= 0.38; duet = new Duet(ctx, bank, sp); startEl.classList.add('hide'); }
+  startEl.addEventListener('click', begin);
+  const move = (i, h) => { hand[i].on = true; hand[i].h = clamp01(h); hand[i].e = 1; };
+  addEventListener('pointermove', e => move(e.clientX < innerWidth / 2 ? 0 : 1, 1 - e.clientY / innerHeight)); // left half plays the left person
+  addEventListener('keydown', e => { const k = e.key.toLowerCase();
+    if (k === 'w') move(0, hand[0].h + 0.08); else if (k === 's') move(0, hand[0].h - 0.08);
+    else if (k === 'arrowup') move(1, hand[1].h + 0.08); else if (k === 'arrowdown') move(1, hand[1].h - 0.08);
+    else if (k === 'a') hand.forEach(h => { h.on = false; }); else if (k === 'h') hudOn = !hudOn;
+    else if (k === 'x' && duet) { duet.knots = []; duet.rel = 0; }
+    else if (k === 'k' && duet && duet.storm < 0 && duet.gone < 0) duet.storm = duet.next; }); // K: start the storm now
+  let lastNow = performance.now();
+  setInterval(() => {
+    const now = performance.now(), dt = (now - lastNow) / 1000; lastNow = now; if (!duet) return;
+    const d = demo(duet.pos(), duet.m0); phase = duet.storm >= 0 ? 'the storm' : duet.gone >= 0 ? 'cut: one leaves' : d.phase;
+    const P = d.P.map((v, i) => {
+      if (cams) { const c = cams[i].get(now); return c ? { h: c.h, hL: c.hL, hR: c.hR, e: c.e } : { h: 0.3, hL: 0.3, hR: 0.3, e: 0 }; }
+      if (!hand[i].on) return v;
+      hand[i].e *= Math.pow(0.1, dt); return { h: hand[i].h, hR: hand[i].h, hL: hand[i].h * 0.6 + 0.1, e: hand[i].e }; });
+    duet.tick(P); S = duet.state();
+    if (++sendQ % 2 === 0) { chan.postMessage(S); if (net && sendQ % 4 === 0) net.send('duet', 's', S); }
+    const st = bank.stat, who = i => cams ? `camera "${camNames[i]}"` : hand[i].on ? 'by hand' : 'stand-in';
+    hud.textContent = !hudOn ? '' : `sound: ${sp.quad ? '4 speakers' : 'stereo'} (device offers ${sp.maxChannels} channels)  ·  samples: ${st.local} loaded, ${st.failed} failed  ·  ${CHORD_NAMES[(Math.floor(S.p) % STEPS) >> 3]}\n` +
+      `left: ${who(0)}  ·  right: ${who(1)}  ·  ${cams || hand[0].on || hand[1].on ? '' : phase + '  ·  '}movement ${S.move}  ·  closeness ${S.rel.toFixed(2)}  ·  knots held ${S.knots.length}  ·  meetings ${S.meetings}\n` +
+      `mouse: left half moves the left person, right half the right  ·  W/S and ↑/↓ also  ·  A stand-ins  ·  K storm and cut  ·  X clear  ·  H hide this`;
+  }, 25);
+}
+</script>
+</body>
+</html>

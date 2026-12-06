@@ -89,3 +89,13 @@ speaker routing · `net.js` relay and camera reading · `sim.js` the stand-in vi
 - The camera page is `../phone/` (the team build); `walk/` only reads the keypoints it sends.
 - The load-every-third-semitone-and-pitch-shift scheme and the per-channel compressor layout follow `../sampler.js`
   and `../stems.js` in this repo.
+
+## duet.html: two people, one at each circle
+
+A second idea on the same sound and screen code. `duet.html?role=demo` runs two stand-in players. A gesture leaves
+its side as a note and crosses the ceiling; two gestures sent together meet and tie a knot (a held chord the room
+keeps repeating). At full closeness there is a 4-bar storm, every tie is cut, one of the two fades and a new
+colour and instrument arrives. Mouse: left half of the window moves the left person, right half the right.
+`K` starts the storm, `X` clears, `A` gives both back to the stand-ins. `panel=`, `role=view`, `relay=1`,
+`speakers=`, `order=` work as on the main page. `role=live` listens for two `phone/` cameras named `left` and
+`right` (`camL=`, `camR=`); that path has not been run.
