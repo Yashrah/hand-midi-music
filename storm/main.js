@@ -19,9 +19,12 @@ const GRID = (Q.get('grid') || '384x160').split('x').map(Number);
 const VIEWS = ['sky', 'window', 'own', 'radar', 'ground'];
 let view = VIEWS.includes(Q.get('view')) ? Q.get('view') : CIRCLE >= 0 ? 'window' : 'sky';
 // 'window' view: which way this panel looks out, in degrees (0 = along the room away from the phone, 90 = towards the side where y grows).
-// The eye stands a little beyond the opposite wall, so the view crosses the sky over the room before it reaches the land outside.
+// The eye stands 0.3 grid heights outside the wall behind it, so the view crosses the whole sky over the room before it reaches the land outside.
 const FACE = num('face', CIRCLE === 1 ? 270 : 90) * Math.PI / 180;
-const EYE = [0.5 - Math.cos(FACE) * 0.8 * room.wid / room.len, 0.5 - Math.sin(FACE) * 0.8];
+function eyeFor(face, aspect) {      // grid position (0..1); the drawing measures in grid heights, so the grid's own proportions are used
+  const c = Math.cos(face), s = Math.sin(face), back = Math.min(aspect / 2 / Math.max(Math.abs(c), 1e-6), 0.5 / Math.max(Math.abs(s), 1e-6)) + 0.3;
+  return [0.5 - c * back / aspect, 0.5 - s * back];
+}
 const MANUAL = Q.get('manual') === '1';        // no clock of its own: __storm.step(dt) advances it (used to record at a fixed rate)
 const SKY_KM = num('km', 3);                   // the room's long side stands for this many km of sky (sets the thunder delay)
 const SPK = num('spk', 4);                     // side of the speaker square, metres
@@ -161,7 +164,7 @@ function step(dt) {
     : { centre: [0.5, 0.5], zoom: CIRCLE >= 0 ? 1 : 1 };
   resize();
   const flashes = live.map(s => { const a = simT - s.born; return { x: s.start.x, y: s.start.y, v: a > 0.6 ? 0 : (0.4 + s.energy) * Math.exp(-a * 7) * (0.6 + 0.4 * Math.sin(a * 70)) }; });
-  storm.draw(W, H, { mode: view === 'radar' ? 1 : view === 'ground' ? 2 : view === 'window' ? 3 : 0, round: CIRCLE >= 0, centre: cam.centre, zoom: cam.zoom, cover, flashes, eye: EYE, face: FACE });
+  storm.draw(W, H, { mode: view === 'radar' ? 1 : view === 'ground' ? 2 : view === 'window' ? 3 : 0, round: CIRCLE >= 0, centre: cam.centre, zoom: cam.zoom, cover, flashes, eye: eyeFor(FACE, storm.nx / storm.ny), face: FACE });
   if (view === 'window') b2.clearRect(0, 0, bolts.width, bolts.height); else drawBolts();   // the window view draws its own strikes, seen from the side
 }
 function frame(now) {
