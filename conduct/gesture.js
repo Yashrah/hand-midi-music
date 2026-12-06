@@ -28,7 +28,9 @@ export class Baton {
   update(world, nowMs, yaw = null) {
     const o = this.o;
     const out = { moving: this.moving, bpm: 0, size: this.size, sharp: this.sharp, energy: this.energy, ictus: this.ictusN, hands: null };
-    if (!world || world.length < 25) { this.last = null; this.energy = 0; this.moving = out.moving = false; return out; }
+    if (!world || world.length < 25) {   // nobody there: forget the hands, so whoever steps in next is not measured against them
+      for (const H of this.h) { H.p = null; H.raw = []; H.hist = []; H.sp = 0; H.wasDown = false; H.v = { x: 0, y: 0, z: 0 }; }
+      this.last = null; this.energy = 0; this.ticks.length = 0; this.moving = out.moving = false; return out; }
     const dt = this.last == null ? 0.033 : Math.min(0.2, Math.max(0.001, (nowMs - this.last) / 1000));
     this.last = nowMs;
     const mid = { x: (world[11].x + world[12].x) / 2, y: (world[11].y + world[12].y) / 2, z: (world[11].z + world[12].z) / 2 };
