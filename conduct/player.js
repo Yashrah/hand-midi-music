@@ -150,7 +150,7 @@ export class Player {
     const len = Math.max(0.07, plucked ? d * spb : (stop - b) * spb);
     const amp = Math.pow(level, 1.5) * pk.gain * Math.sqrt(cnt) * (flags & 2 ? 1 + 0.3 * c.art : 1) * 0.6;
     const attack = plucked ? 0.003 : Math.min(len * 0.5, ATTACK[sec] * (1 - 0.75 * c.art));
-    this.voice(pk, midi, level, t, len, amp, this.bus[sec].g, attack, plucked ? 0.25 : 0.05 + 0.07 * (1 - c.art), !plucked && d > 1.5 ? stop : null);
+    this.voice(pk, midi, level, t, len, amp, this.bus[sec].g, attack, plucked ? 0.25 : 0.05 + 0.07 * (1 - c.art), !plucked && d > 1.5 && stop - b > 0.5 ? stop : null);   // a short tail is timed here, so its release cannot come before its attack
     this.pending.push({ t, sec, midi, level, dur: plucked ? Math.max(len, 0.15) : len, inst: name, art: pk.art, flags, n: cnt, hold: 0 });
   }
 
