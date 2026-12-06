@@ -707,22 +707,7 @@ function broadcast(res) {
 const configMsg = () => ({ t: 'c', s: soundIdx, c: scaleIdx, p: profIdx, k: lookIdx, y: styleIdx });
 function sendConfig() { for (const c of conns) if (c.open) c.send(configMsg()); }
 
-// Second route for the phone's frames: the phone page opened with &relay=1 also publishes them to public MQTT relays.
-// PeerJS's public server refuses busy shared networks (429), so listen there too and take whichever copy comes first.
-function initRelay() {
-  if (!PHONE || Q.get('relay') === '0' || initRelay.on) return;
-  initRelay.on = true;
-  const sc = document.createElement('script'); sc.src = 'https://unpkg.com/mqtt@5.17.0/dist/mqtt.min.js';
-  sc.onload = () => { for (const url of ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt']) {
-    const m = mqtt.connect(url, { reconnectPeriod: 2000, connectTimeout: 8000, keepalive: 20 });
-    m.on('connect', () => m.subscribe(`handmusic/${ROOM}/${PHONE}/b`)); m.on('error', () => {});
-    m.on('message', (topic, payload) => { let d; try { d = JSON.parse(payload.toString()); } catch (e) { return; }
-      if (!hub?.open) net.status = 'receiving through the relay'; onHubData(d); });
-  } };
-  document.head.appendChild(sc);
-}
 function initViewNet() {
-  initRelay();
   net.status = 'connecting…';
   peer = new Peer(peerOpts());
   peer.on('open', connectHub);
