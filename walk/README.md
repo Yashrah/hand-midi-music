@@ -98,4 +98,4 @@ keeps repeating). At full closeness there is a 4-bar storm, every tie is cut, on
 colour and instrument arrives. Mouse: left half of the window moves the left person, right half the right.
 `K` starts the storm, `X` clears, `A` gives both back to the stand-ins. `panel=`, `role=view`, `relay=1`,
 `speakers=`, `order=` work as on the main page. `role=live` listens for two `phone/` cameras named `left` and
-`right` (`camL=`, `camR=`); that path has not been run.
+`right` (`camL=`, `camR=`); that path has not been run. Run on one machine with scripted input: mouse takeover, `K`, and the three `role=view` panel pages in separate tabs.
