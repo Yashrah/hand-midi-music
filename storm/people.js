@@ -1,6 +1,6 @@
 // People → sources for the storm. Two feeds: a stand-in crowd (demo) and the phone/ tracker's keypoint messages.
 // Output of both: [{ id, x, y (0..1 along / across the room), energy 0..1, turb 0..1, wx, wy (wind, -1..1) }]
-export const PEOPLE = {
+export const PEOPLE = { maxSeen: 12,
   walkFull: 1.2,      // walking speed (m/s) that counts as full movement
   wristMin: 0.4, wristFull: 2.5,   // wrist speed (torso lengths / s) where arm movement starts to count / is full (same as phone/config.js move)
   attackS: 2.0, releaseS: 3.5,     // how fast the energy follows movement up and down
@@ -52,14 +52,21 @@ export class Tracker {
   }
   onMessage(msg, now = performance.now()) {
     if (!msg || msg.t !== 'b') return;
-    const seen = (msg.p || []).map(k => Tracker.locate(k, msg.vw, msg.vh, msg.fov || 106, this.room)).filter(Boolean);
+    // each relay delivers its own copy: drop repeats and late copies (n counts up per sender; a big drop means the phone reloaded)
+    if (msg.s != null && Number.isFinite(msg.n)) {
+      const last = (this.seq ??= new Map()).get(msg.s);
+      if (last != null && msg.n <= last && last - msg.n < 300) return;
+      this.seq.set(msg.s, msg.n);
+    }
+    const seen = (Array.isArray(msg.p) ? msg.p.slice(0, PEOPLE.maxSeen) : []).filter(k => Array.isArray(k) && k.length >= 27).map(k => Tracker.locate(k, msg.vw, msg.vh, msg.fov || 106, this.room)).filter(Boolean);
     for (const q of this.list) q.hit = false;
     for (const s of seen) {
       let best = null, bd = PEOPLE.matchM;
       for (const q of this.list) { const d = Math.hypot(q.z - s.z, q.y - s.y); if (!q.hit && d < bd) { bd = d; best = q; } }
       if (!best) { best = { id: this.nextId++, z: s.z, y: s.y, wr: s.wr, t: now, walk: 0, wrist: 0, lat: 0, e: 0 }; this.list.push(best); }
       const dt = Math.max(0.01, (now - best.t) / 1000), a = 1 - Math.exp(-dt / 0.25);
-      const walk = Math.hypot(s.z - best.z, s.y - best.y) / dt;
+      // best.z, best.y trail the person by speed x 0.25 s (the smoothing below), so the gap over 0.25 s is the speed
+      const walk = Math.hypot(s.z - best.z, s.y - best.y) / 0.25;
       let wrist = 0, lat = 0; s.wr.forEach((q, i) => { const o = best.wr[i]; if (q.v > 0.2 && o.v > 0.2) { wrist = Math.max(wrist, Math.hypot(q.x - o.x, q.y - o.y) / dt); lat += (q.x - o.x) / dt; } });
       best.walk += (Math.min(walk, 4) - best.walk) * a; best.wrist += (Math.min(wrist, 8) - best.wrist) * a; best.lat += (lat - best.lat) * a;
       best.z += (s.z - best.z) * a; best.y += (s.y - best.y) * a; best.wr = s.wr; best.t = now; best.hit = true;

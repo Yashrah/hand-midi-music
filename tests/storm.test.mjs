@@ -48,5 +48,15 @@ function field(charges) {            // [x, y, amount]; cloud everywhere
   t.onMessage({ t: 'b', vw: 1280, vh: 720, fov: 106, p: [kp(0.5, 0.1), kp(0.3, 0.1)] }, 50);
   const out = t.at(60); assert.equal(out.length, 2); assert.ok(out.every(q => q.energy < 0.1));
   assert.equal(t.at(5000).length, 0, 'people who are no longer seen leave');
+  // a steady slow walk reads as a slow walk: the person moves sideways at 0.35 m/s, seen 30 times a second
+  const w = new Tracker(room), d = Tracker.locate(kp(0.5, 0.1), 1280, 720, 106, room).z, f = 640 / Math.tan(53 * Math.PI / 180);
+  for (let i = 0; i < 150; i++) w.onMessage({ t: 'b', n: i, s: 'a', vw: 1280, vh: 720, fov: 106, p: [kp(0.5 + (0.35 * i / 30 - 0.8) / d * f / 1280, 0.1)] }, i * 1000 / 30);
+  assert.ok(Math.abs(w.list[0].walk - 0.35) < 0.1, `walk speed ${w.list[0].walk}`);
+  // a late copy of an older frame from a second relay is ignored
+  const before = { ...w.list[0] }; w.onMessage({ t: 'b', n: 100, s: 'a', vw: 1280, vh: 720, fov: 106, p: [kp(0.2, 0.1)] }, 5001);
+  assert.equal(w.list.length, 1); assert.equal(w.list[0].z, before.z); assert.equal(w.list[0].wrist, before.wrist);
+  // a message with far too many skeletons is cut down
+  const big = new Tracker(room); big.onMessage({ t: 'b', vw: 1280, vh: 720, fov: 106, p: Array.from({ length: 5000 }, (_, i) => kp(i / 5000, 0.1)) }, 0);
+  assert.ok(big.list.length <= 12);
 }
 console.log('storm tests passed');
