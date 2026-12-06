@@ -122,7 +122,7 @@ export class Player {
     const want = Math.min(top, Math.floor(level * (top + 1) * 0.999));          // louder notes take the louder recording
     let e = null, bd = 1e9; for (const x of bank) { const d = Math.abs(x.m - midi) + (x.l === want ? 0 : 0.6 + 0.1 * Math.abs(x.l - want)); if (d < bd) { bd = d; e = x; } }
     const c = this.ctx, s = c.createBufferSource(), g = c.createGain(), buf = e.buf, rate = midi ? 2 ** ((midi - e.m) / 12) : 1;
-    s.buffer = buf; s.playbackRate.value = rate;
+    s.buffer = buf; s.playbackRate.value = rate; g.gain.value = 0;   // silent until its own start, also when a stop cancels that start
     if (!pk.once) {
       if (e.b > 0) { s.loop = true; s.loopStart = e.a; s.loopEnd = e.b; }
       else if (pk.art === 'gm' && len * rate > buf.duration * 0.6) { s.loop = true; s.loopStart = buf.duration * 0.3; s.loopEnd = buf.duration * 0.75; }
