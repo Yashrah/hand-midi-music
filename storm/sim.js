@@ -99,7 +99,7 @@ const PROBE = HEAD + `uniform sampler2D uVel, uThermo; out vec4 o;
 void main(){ vec4 v = texture(uVel, uv), h = texture(uThermo, uv); o = vec4(v.w, h.w, length(v.xy), h.z); }`;
 const DRAW = HEAD + `
 uniform sampler2D uVel, uThermo; uniform vec2 texel, centre, res; uniform float time, zoom, cover, aspect; uniform int mode, round_;
-uniform vec4 flash[4]; uniform vec2 eye; uniform float face; out vec4 o;
+uniform vec4 flash[4], swirl; uniform vec2 eye; uniform float face; out vec4 o;
 const vec2 SUN = vec2(.80, .60);
 float fbmN(vec2 p, int n){ float s = 0., a = .5, t = 0.; for (int i = 0; i < 5; i++){ if (i >= n) break; s += a * noise(p); t += a; p = p * 2.07 + 17.1; a *= .52; } return s / t; }
 float billow(vec2 x){ float s = 0., a = .5; for (int i = 0; i < 4; i++){ s += a * abs(2. * noise(x) - 1.); x = x * 2.1 + 9.7; a *= .5; } return 1. - s; }
@@ -114,9 +114,40 @@ float wide(vec2 p){
   vec4 h = texture(uThermo, clamp(p, 0., 1.));
   return (s + 2. * (h.z + .35 * h.w)) / 10.;
 }
-// optical thickness of cloud overhead: each person's cloud, pushed around and broken up at several sizes,
-// plus a deck that fills in between the cells as the storm matures (cells merging under a shared anvil)
-float thick(vec2 p, float storm){
+// The mature storm, drawing only: long curved bands wound round the storm's middle like a hurricane's rain bands,
+// each with a sharp dark leading edge on its outer side, smooth stacked tiers just behind it (a shelf cloud's layers)
+// and a lumpy underside further back. 'swirl' = the middle (grid 0..1) and how far the bands have turned.
+// Returns the band's thickness (about 0..1.6); 'edge' is 1 right at a leading edge.
+const float ARMS = 2., PITCH = 1.7;
+float bandArm(float th, float r, vec2 pa, out float face){
+  float u = ARMS * th / 6.2832 + PITCH * log(r + .12) - swirl.z;
+  // no two bands the same width, and the edges scallop
+  u += .40 * (cfbm(pa * 1.1 + 5.) - .5) + .11 * (cfbm(pa * 4.3 + 13.) - .5) + .03 * (cfbm(pa * 14. + 2.) - .5);
+  float k = floor(u), e = 1. - fract(u);                            // e: 0 at the leading edge, 1 at the back of the band
+  float along = th * 1.6; vec2 kk = vec2(k * 17.3, k * 5.1);
+  float len = smoothstep(.2, .55, noise(vec2(along * 1.2, 0.) + kk) + .3 * swirl.w);        // bands are long arcs, not closed rings
+  float rise = mix(.15, 1., smoothstep(0., .10, e)), fall = mix(.42, 1., smoothstep(1., .5, e));   // a lighter gap ahead of each edge
+  float tiers = .5 + .5 * cos(e * 6.2832 * 4. + 3. * noise(vec2(along * 2., 3.) + kk));              // shelves stacked behind the edge
+  float streak = smoothstep(.25, .75, noise(vec2(e * 19., along * 1.3) + kk)) * .6 + smoothstep(.25, .75, noise(vec2(e * 47., along * 2.7) + kk.yx)) * .4;   // fine lines along the band
+  float laminar = smoothstep(.5, .1, e);                                                    // smooth near the edge, torn up behind
+  float lumps = smoothstep(.3, .7, cfbm(pa * 4.5 + vec2(k * 3.1, time * .012))) * .65 + smoothstep(.3, .7, cfbm(pa * 12. - time * .02)) * .35;
+  float prof = min(rise, fall) * (.45 + 1.1 * exp(-e * 2.4));
+  prof *= mix(.2 + 1.6 * lumps, .55 + .35 * tiers + .6 * streak, laminar);
+  face = smoothstep(0., .08, e) * smoothstep(.34, .08, e) * len;
+  return prof * (.3 + .7 * len);
+}
+float bands(vec2 pa, out float face){
+  vec2 d = pa - vec2(swirl.x * aspect, swirl.y);
+  d += (vec2(cfbm(pa * .7 + 3.), cfbm(pa * .7 + 41.)) - .5) * .22;
+  float r = length(d), th = atan(d.y, d.x), f1, f2;
+  // atan jumps at th = ±pi; a second copy with its jump on the other side is blended in there
+  float a = bandArm(th, r, pa, f1), b = bandArm(atan(-d.y, -d.x) + 3.14159, r, pa, f2), w = smoothstep(-.6, .6, cos(th));
+  face = mix(f2, f1, w);
+  return mix(b, a, w) * mix(.45, 1., smoothstep(.03, .16, r));    // a thinner patch at the very middle
+}
+// optical thickness of cloud overhead. Three looks, blended by how far the storm has come:
+//   young: rounded heaps over each person;  old: those spread and merge;  banded: the rolling storm above.
+float thickE(vec2 p, float storm, out float edge){
   vec2 pa = vec2(p.x * aspect, p.y), dr = vec2(time * .010, time * .004);
   vec2 w1 = vec2(cfbm(pa * 1.6 + dr), cfbm(pa * 1.6 + 19.3 - dr)) - .5;
   vec2 w2 = vec2(cfbm(pa * 6.5 + 7.1 + dr * 2.), cfbm(pa * 6.5 + 53.9)) - .5;
@@ -125,10 +156,18 @@ float thick(vec2 p, float storm){
   float puff = billow(pa * 2.4 + w2 * 1.5 + dr) * .75 + billow(pa * 7. + 5. - dr) * .25;      // rounded heaps, for young cumulus
   float f = cfbm(pa * 13. + w2 * 3. - dr * 3.);
   float young = max(0., base * 8. - 2.2 * (1. - puff)) * 1.6, old = max(0., base * 4.2 * (.3 + 1.4 * n) - .3 * (1. - n) - .15 * (1. - f));
-  float cell = mix(young, old, smoothstep(.15, .7, storm));
-  float deck = pow(storm, 1.3) * 2.2 * smoothstep(.62 - .5 * storm, .85, cfbm(pa * 1.9 + w1 * 1.5 + 11. - dr)) * (.35 + 1.3 * n);
-  return (cell + deck) * (.7 + .6 * f);
+  float cell = mix(young, old, smoothstep(.15, .6, storm));
+  float bn = bands(pa, edge), roll = smoothstep(.3, .9, storm);      // how much of the banded look is in
+  // The bands come in a stretch at a time, near the people's clouds first, and fill in across the whole sky; going back,
+  // they break into stretches that go one by one.
+  float near = max(clamp(base * 5., 0., 1.), smoothstep(.25, .8, storm));
+  float piece = smoothstep(0., .3, cfbm(pa * 1.3 + w1 * .8 + 27.) - mix(.72, .0, roll));    // whole stretches of band come and go
+  float banded = bn * 2.3 * piece * near * smoothstep(0., .25, roll);
+  edge *= roll * near * piece;
+  float d = cell * mix(1., min(1., .1 + .9 * bn), roll) + banded + pow(storm, 4.) * .22;
+  return d * (.7 + .6 * f) * (.85 + .3 * cfbm(pa * 31. + w2 * 4.));
 }
+float thick(vec2 p, float storm){ float e; return thickE(p, storm, e); }
 void main(){
   vec2 q = uv - .5; if (round_ == 1) { q.x *= res.x / res.y; if (length(q) > .5) { o = vec4(0, 0, 0, 1); return; } q.x /= aspect; }
   vec2 p = centre + q * zoom, pa = vec2(p.x * aspect, p.y);
@@ -144,14 +183,15 @@ void main(){
     // the sun's light is dimmed by the density between it and each point (bright sunward edges, shaded far sides),
     // and thick cloud lets little light through to the viewer underneath (dark bases).
     // Light from above comes through thin cloud (bright white) and is blocked by thick cloud (dark base): Beer's law on the thickness.
-    float storm = cover, d = thick(p, storm), d2 = thick(p + SUN * .012 * vec2(1. / aspect, 1.), storm);
+    float storm = cover, edge, d = thickE(p, storm, edge), d2 = thick(p + SUN * .012 * vec2(1. / aspect, 1.), storm);
     float al = 1. - exp(-d * mix(14., 7., storm)), thru = exp(-d * mix(.45, 1.25, storm));
     vec3 zen = mix(vec3(.10, .27, .62), vec3(.40, .60, .86), smoothstep(.0, .9, length(q * vec2(1., 1.6))));
-    vec3 sky = mix(zen, vec3(.33, .37, .43), smoothstep(.2, .9, storm));
+    vec3 sky = mix(zen, vec3(.33, .37, .43), smoothstep(.5, 1., storm));
     vec3 lightC = mix(vec3(1.06, 1.04, 1.0), vec3(.60, .63, .68), storm);
     vec3 baseC = mix(vec3(.40, .43, .50), vec3(.045, .052, .07), smoothstep(.1, .9, storm));
     vec3 cloud = mix(baseC, lightC, thru);
-    cloud *= 1. + .9 * clamp(d - d2, -.25, .35) * (1. - .5 * storm);      // side facing the sun is brighter
+    cloud *= 1. + .9 * clamp(d - d2, -.3, .45) * (1. - .2 * storm);       // side facing the sun is brighter
+    cloud += edge * vec3(.05, .06, .075);                                 // the face of a leading edge catches the lighter sky ahead of it
     col = mix(sky, cloud, al);
     // rain: a pale grey curtain that hides the cloud base, with sparse drops streaking outward from straight overhead
     float veil = smoothstep(.02, .4, qr) * (.7 + .3 * fbm(pa * 3. + vec2(0., time * .3)));
@@ -187,7 +227,7 @@ void main(){
       float soft = smoothstep(1.5, 5., dist);
       float d = mix(thick(pc, storm), storm * .9, soft), d2 = thick(pc + SUN * .012 * vec2(1. / aspect, 1.), storm);
       float al = 1. - exp(-d * mix(14., 7., storm)), thru = exp(-d * mix(.45, 1.25, storm));
-      vec3 sky = mix(mix(vec3(.62, .76, .93), vec3(.12, .30, .66), smoothstep(0., .7, el)), vec3(.33, .37, .43), smoothstep(.2, .9, storm));
+      vec3 sky = mix(mix(vec3(.62, .76, .93), vec3(.12, .30, .66), smoothstep(0., .7, el)), vec3(.33, .37, .43), smoothstep(.5, 1., storm));
       vec3 cloud = mix(mix(vec3(.40, .43, .50), vec3(.045, .052, .07), smoothstep(.1, .9, storm)), mix(vec3(1.06, 1.04, 1.), vec3(.60, .63, .68), storm), thru);
       cloud *= 1. + .9 * clamp(d - d2, -.25, .35) * (1. - .5 * storm) * (1. - soft);
       c = mix(sky, cloud, al);
@@ -327,11 +367,11 @@ export class Storm {
     const gl = this.gl; gl.bindTexture(gl.TEXTURE_2D, this.zapTex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.pw, this.ph, gl.RED, gl.UNSIGNED_BYTE, mask); this.zapNow = 1;
   }
-  draw(w, h, { mode = 0, round = false, centre = [.5, .5], zoom = 1, cover = 0, flashes = [], eye = [.5, .5], face = 0 } = {}) {
+  draw(w, h, { mode = 0, round = false, centre = [.5, .5], zoom = 1, cover = 0, flashes = [], eye = [.5, .5], face = 0, swirl = [.5, .5, 0] } = {}) {
     const gl = this.gl; const F = new Float32Array(16); flashes.slice(0, 4).forEach((f, i) => F.set([f.x, f.y, f.v, 0], i * 4));
     this.run(this.prog.DRAW, null, w, h, { uVel: this.a.vel, uThermo: this.a.thermo }, u => {
       gl.uniform2f(u.centre, centre[0], centre[1]); gl.uniform2f(u.res, w, h); gl.uniform1f(u.time, this.time); gl.uniform1f(u.zoom, zoom);
-      gl.uniform1f(u.cover, cover); if (u.eye) gl.uniform2f(u.eye, eye[0], eye[1]); if (u.face) gl.uniform1f(u.face, face); gl.uniform1f(u.aspect, this.nx / this.ny); gl.uniform1i(u.mode, mode); gl.uniform1i(u.round_, round ? 1 : 0); gl.uniform4fv(u.flash, F);
+      gl.uniform1f(u.cover, cover); gl.uniform4f(u.swirl, swirl[0], swirl[1], swirl[2], cover); if (u.eye) gl.uniform2f(u.eye, eye[0], eye[1]); if (u.face) gl.uniform1f(u.face, face); gl.uniform1f(u.aspect, this.nx / this.ny); gl.uniform1i(u.mode, mode); gl.uniform1i(u.round_, round ? 1 : 0); gl.uniform4fv(u.flash, F);
     });
   }
 }
