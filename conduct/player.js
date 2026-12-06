@@ -135,7 +135,7 @@ export class Player {
     // sound of each section: balance times the conductor's loudness; louder is also brighter
     const dyn = 0.32 + 0.98 * Math.pow(clamp01(c.dyn), 1.2);
     this.gains = SECTIONS.map((_, i) => (0.3 + 1.25 * clamp01(c.lv[i])) * dyn);
-    this.bus.forEach((b, i) => { b.g.gain.setTargetAtTime(this.gains[i] * 0.95, now, 0.08); b.fl.frequency.setTargetAtTime(1100 * 2 ** (3.6 * clamp01(0.25 + 0.75 * c.dyn)), now, 0.1); });
+    if (!this.silent) this.bus.forEach((b, i) => { b.g.gain.setTargetAtTime(this.gains[i] * 0.95, now, 0.08); b.fl.frequency.setTargetAtTime(1100 * 2 ** (3.6 * clamp01(0.25 + 0.75 * c.dyn)), now, 0.1); });
 
     if (this.rate > 0) {
       this.beat += this.rate * dt;
