@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Three zones</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #ddd; font: 14px/1.4 system-ui, sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.5vh; }
+  #row { display: flex; gap: 3vw; }
+  canvas { display: block; }
+  #start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: #000; z-index: 5; text-align: center; }
+  #start button { font: inherit; font-size: 20px; padding: 14px 28px; border-radius: 8px; border: 1px solid #888; background: #111; color: #fff; cursor: pointer; }
+  #hud { position: fixed; left: 10px; bottom: 8px; white-space: pre; font: 12px/1.35 ui-monospace, Menlo, monospace; color: #9a9a9a; mix-blend-mode: difference; pointer-events: none; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="ceiling"></canvas><div id="row"><canvas id="circle1"></canvas><canvas id="circle2"></canvas></div></div>
+<div id="start"><button id="go">Start</button><div id="msg">Three zones: the stand-in visitor plays the whole arc. Keys 1 to 4 switch the look, H hides the readout.</div></div>
+<div id="hud"></div>
+<script type="module">
+import { CONFIG } from './config.js';
+import { Engine } from './engine.js';
+import { Sound } from './audio.js';
+import { Panel, LOOKS } from './looks.js';
+import { demoVisitor, LOOP } from './demo.js';
+
+// Link parameters:
+//   role=demo (default: the stand-in visitor) | view (bodies from a phone running ../phone/?role=cam&room=X&relay=1)
+//   panel=ceiling | circle1 | circle2 (one room screen; without it, all three are shown together as a preview)
+//   zone=1|2|3 (which zone a circle belongs to; circle1 defaults to 1, circle2 to 3)
+//   look=materials|light|ink|geometry|cycle (cycle: the demo changes look each time round)   keys 1-4
+//   sound=0|1 (a panel is silent and follows the screen with the sound when there is one in the same room=)
+//   speakers=2 (force stereo), flipx=1 flipy=1 (which end of the room is the front pair / left side), relay=1, room=
+//   len= wid= (room, metres), cw= ch= (ceiling pixels), res= (drawing resolution, 1 = full)
+const Q = new URLSearchParams(location.search), num = (k, d) => Q.has(k) && isFinite(+Q.get(k)) ? +Q.get(k) : d;
+const $ = id => document.getElementById(id);
+const ROLE = Q.get('role') === 'view' ? 'view' : 'demo', PANEL = (Q.get('panel') || 'all').toLowerCase(), ROOM = (Q.get('room') || 'node').replace(/[^a-z0-9-]/gi, '');
+CONFIG.room.len = num('len', CONFIG.room.len); CONFIG.room.wid = num('wid', CONFIG.room.wid);
+CONFIG.ceiling.w = num('cw', CONFIG.ceiling.w); CONFIG.ceiling.h = num('ch', CONFIG.ceiling.h);
+let look = Math.max(0, LOOKS.indexOf(Q.get('look') || 'materials')), cycle = Q.get('look') === 'cycle', hud = PANEL === 'all' && Q.get('hud') !== '0';
+
+// ---- screens ----
+const panels = [];
+const zoneOf = (name, d) => Math.max(0, Math.min(2, num('zone', d + 1) - 1));
+function layout() {
+  const res = num('res', PANEL === 'all' ? Math.min(2, devicePixelRatio || 1) : 0.5), vw = innerWidth, vh = innerHeight, C = CONFIG.ceiling, K = CONFIG.circle;
+  const set = (id, w, h, cssW, cssH) => { const c = $(id); c.classList.remove('hidden'); c.width = Math.round(w); c.height = Math.round(h); c.style.width = cssW + 'px'; c.style.height = cssH + 'px'; return c; };
+  for (const id of ['ceiling', 'circle1', 'circle2']) $(id).classList.add('hidden');
+  if (PANEL === 'all') {
+    const cw = Math.min(vw * 0.98, (vh * 0.5) * C.w / C.h), chh = cw * C.h / C.w, d = Math.min(vh * 0.44, vw * 0.45);
+    set('ceiling', cw * res, chh * res, cw, chh); set('circle1', d * res, d * res, d, d); set('circle2', d * res, d * res, d, d);
+  } else if (PANEL === 'ceiling') { const s = Math.min(vw / C.w, vh / C.h); set('ceiling', C.w * res, C.h * res, C.w * s, C.h * s); }
+  else { const s = Math.min(vw / K.w, vh / K.h); set(PANEL === 'circle2' ? 'circle2' : 'circle1', K.w * res, K.h * res, K.w * s, K.h * s); }
+  if (!panels.length) {
+    if (PANEL === 'all' || PANEL === 'ceiling') panels.push(new Panel($('ceiling'), CONFIG, { kind: 'ceiling' }));
+    if (PANEL === 'all' || PANEL === 'circle1') panels.push(new Panel($('circle1'), CONFIG, { kind: 'circle', zone: zoneOf('circle1', 0) }));
+    if (PANEL === 'all' || PANEL === 'circle2') panels.push(new Panel($('circle2'), CONFIG, { kind: 'circle', zone: zoneOf('circle2', 2) }));
+  }
+}
+layout(); addEventListener('resize', layout);
+
+// ---- one event stream: heard here, drawn here, and sent to the other screens ----
+const events = [], byId = new Map();
+let ctx = null, sound = null, engine = null, hub = false, clock = () => performance.now() / 1000, demoT0 = 0, lastPhase = '';
+const chan = 'BroadcastChannel' in self ? new BroadcastChannel('zones-' + ROOM) : null;
+let relay = null;
+const send = m => { chan?.postMessage(m); if (relay?.connected) relay.publish(`zones/${ROOM}/ev`, JSON.stringify(m), { qos: 0 }); };
+function onEvent(e) {
+  if (e.cut) { sound.cut(e.cut, e.t); const o = byId.get(e.cut); if (o) o.cutAt = e.t; send({ cut: e.cut, w: wall(e.t) }); return; }
+  sound.play(e); events.push(e); byId.set(e.id, e);
+  send({ e, w: wall(e.t), look });
+}
+const wall = t => Date.now() + (t - clock()) * 1000;      // when an audio-clock time will be heard, on the wall clock
+function onRemote(m) {
+  if (hub) return;
+  const t = clock() + (m.w - Date.now()) / 1000;
+  if (m.hb) { heard = performance.now(); if (m.look != null && !Q.has('look')) look = m.look; return; }
+  if (m.cut) { const o = byId.get(m.cut); if (o) o.cutAt = t; return; }
+  heard = performance.now(); const e = { ...m.e, t }; events.push(e); byId.set(e.id, e); if (m.look != null && !Q.has('look')) look = m.look;
+}
+let heard = -1e9;
+if (chan) chan.onmessage = ev => onRemote(ev.data);
+
+// ---- bodies: the stand-in visitor, or phones in the room ----
+const cams = new Map();
+function people(now) {
+  if (ROLE === 'demo') { const v = demoVisitor(now - demoT0, CONFIG.room); lastPhase = v.phase; if (cycle) look = Math.floor((now - demoT0) / LOOP) % LOOKS.length; return [{ id: 'demo', ...v }]; }
+  const out = [], fresh = performance.now() - 500;
+  for (const [name, c] of cams) if (c.at > fresh) c.p.forEach((a, i) => {
+    const kp = []; for (let j = 0; j < 13; j++) kp.push({ x: a[j * 3], y: a[j * 3 + 1], s: a[j * 3 + 2] });
+    // one phone on a long wall looking across the room: left-right in its picture = along the room's length
+    const hx = (kp[7].x + kp[8].x) / 2, T = Math.hypot((kp[1].x + kp[2].x - kp[7].x - kp[8].x) / 2, (kp[1].y + kp[2].y - kp[7].y - kp[8].y) / 2);
+    out.push({ id: name + i, kp, x: (Q.get('camflip') === '1' ? 1 - hx : hx) * CONFIG.room.len, y: CONFIG.room.wid * Math.max(0.1, Math.min(0.9, 1 - (T - 0.08) / 0.25)) });
+  });
+  return out;
+}
+async function initRelay() {
+  if (Q.get('relay') !== '1') return;
+  await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://unpkg.com/mqtt@5.17.0/dist/mqtt.min.js'; s.onload = ok; s.onerror = no; document.head.append(s); }).catch(() => {});
+  if (!self.mqtt) return;
+  relay = mqtt.connect('wss://broker.emqx.io:8084/mqtt', { reconnectPeriod: 2000, connectTimeout: 8000, keepalive: 20 });
+  relay.on('connect', () => relay.subscribe(hub ? `handmusic/${ROOM}/+/b` : `zones/${ROOM}/ev`));
+  relay.on('message', (topic, payload) => {
+    let d; try { d = JSON.parse(payload.toString()); } catch (e) { return; }
+    if (topic.startsWith('zones/')) return onRemote(d);
+    if (d.t === 'b') cams.set(topic.split('/')[2], { p: d.p || (d.l ? [d.l] : []), at: performance.now() });
+  });
+}
+
+async function start() {
+  $('go').disabled = true;
+  // a panel follows a screen that already sounds in this room; otherwise it makes the sound itself
+  const wantSound = Q.has('sound') ? Q.get('sound') === '1' : PANEL === 'all' || PANEL === 'ceiling' || await new Promise(r => setTimeout(() => r(performance.now() - heard > 1500), 1500));
+  hub = wantSound;
+  if (hub) {
+    ctx = new AudioContext({ latencyHint: 'interactive' });
+    sound = new Sound(ctx, CONFIG, { speakers: num('speakers', 0) === 2 ? 2 : 'auto', flipx: Q.get('flipx') === '1', flipy: Q.get('flipy') === '1' });
+    await sound.load((n, of) => { $('msg').textContent = `loading instruments ${n} / ${of}`; });
+    ctx.resume();   // without a click (auto=1) the browser may hold the sound back until the first key or click
+    for (const ev of ['keydown', 'pointerdown']) addEventListener(ev, () => ctx.state !== 'running' && ctx.resume(), true);
+    clock = () => sound.now();
+    engine = new Engine(CONFIG, onEvent);
+    demoT0 = ctx.currentTime;
+    setInterval(() => { const now = ctx.currentTime; engine.update(people(now), now); engine.tick(now); }, 12);
+    setInterval(() => send({ hb: 1, w: Date.now(), look }), 500);
+  }
+  initRelay();
+  $('start').classList.add('hidden');
+  requestAnimationFrame(frame);
+}
+$('go').onclick = start;
+if (Q.get('auto') === '1') start();
+
+function frame() {
+  const now = clock();
+  for (let i = events.length - 1; i >= 0; i--) { const e = events[i], end = e.t + (e.ring ?? e.sus + e.rel) + 0.2; if (now > end) { byId.delete(e.id); events.splice(i, 1); } }
+  for (const p of panels) p.draw(events, byId, now, LOOKS[look]);
+  if (hud) {
+    let txt = `look ${look + 1} ${LOOKS[look]}${cycle ? ' (cycling)' : ''} · ${hub ? (sound.quad ? '4 speakers' : 'stereo') : 'silent, following'}${sound?.missing?.length ? ' · MISSING ' + sound.missing : ''}\n`;
+    if (engine) for (const p of engine.people.values()) {
+      const r = engine.roles(p, ctx.currentTime), names = ['low tone', 'ringing notes', 'pulse', 'line', 'accents'];
+      txt += `zone ${p.zone + 1} ${CONFIG.zones[p.zone].name} · ${names.filter((_, i) => r[i]).join(' + ')}${ROLE === 'demo' ? ' · visitor: ' + lastPhase : ''}\n`;
+    }
+    $('hud').textContent = txt;
+  }
+  $('hud').classList.toggle('hidden', !hud);
+  requestAnimationFrame(frame);
+}
+addEventListener('keydown', e => {
+  if (e.key >= '1' && e.key <= '4') { look = +e.key - 1; cycle = false; }
+  if (e.key === 'h' || e.key === 'H') hud = !hud;
+});
+window.__zones = { events, get engine() { return engine; }, get sound() { return sound; }, clock: () => clock(), get look() { return look; } };
+</script>
+</body>
+</html>
