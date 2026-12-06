@@ -17,7 +17,7 @@ const DEMO = Q.get('demo') === '1', MOUSE = Q.get('mouse') === '1', AUDIO = Q.ge
 const ROOM = (Q.get('room') || 'node').toLowerCase().replace(/[^a-z0-9-]/g, '') || 'node';
 const CEIL = { w: 3840, h: +Q.get('ceilh') || 1600 }, CIRC = { w: 1920, h: 1904 }, RES = +Q.get('res') || 0;
 const lookQ = Q.get('look'), look0 = LOOKS.includes(lookQ) ? LOOKS.indexOf(lookQ) : Math.max(0, Math.min(3, (+lookQ || 2) - 1));
-const START_BAR = Q.get('bar') != null ? Math.max(0, +Q.get('bar') - 1) : DEMO ? 25 : 0;
+const START_BAR = Q.get('bar') != null ? Math.max(0, (+Q.get('bar') || 1) - 1) : DEMO ? 25 : 0;
 const clamp01 = v => Math.max(0, Math.min(1, v)), ease = (dt, tau) => 1 - Math.exp(-dt / tau);
 const ang = (a, b) => Math.abs(((a - b + 180) % 360 + 360) % 360 - 180);
 
