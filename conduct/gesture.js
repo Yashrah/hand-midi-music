@@ -6,6 +6,7 @@ export const GEST = {
   onSpeed: 0.28,      // m/s: hands faster than this are conducting
   offSpeed: 0.14,     // ...and slower than this for stillMs are not
   stillMs: 700,
+  maxSpeed: 8,        // m/s: a faster jump is a tracking error and is ignored
   window: 1.6,        // s of hand positions kept for size and sharpness
   sizeLo: 0.08, sizeHi: 0.75, // m of hand travel mapped onto size 0..1
   ictusDown: 0.25,    // m/s downward before a turn upward counts as a beat
@@ -39,6 +40,8 @@ export class Baton {
       const H = this.h[k], w = world[wi], dx = w.x - mid.x, dz = w.z - mid.z, p = { x: dx * ax + dz * az, y: w.y - mid.y, z: dz * ax - dx * az };
       out.hands.push(p);
       if ((w.visibility ?? 1) < 0.4) { H.p = null; H.sp *= 0.8; return; }
+      // a hand cannot move 8 m/s: that is the tracker swapping left and right, not a gesture
+      if (H.p && Math.hypot(p.x - H.p.x, p.y - H.p.y, p.z - H.p.z) / dt > o.maxSpeed) H.p = null;
       if (H.p) {
         const a = ease(dt, 0.05);
         for (const q of ['x', 'y', 'z']) H.v[q] += ((p[q] - H.p[q]) / dt - H.v[q]) * a;
