@@ -45,11 +45,12 @@ export class Crowd {
   }
 
   // people: the packet's `p` (or [l]); vw, vh: the packet's picture size. Returns
-  // { lead: { id, l, st, near } | null, changed, n, others, move, energy }.
+  // { lead: { id, l, st, near } | null, changed, n, others, move, energy, parts }.
   //   lead.l   the leader's keypoints from this packet, null if they were not in it
   //   lead.st  a per-person scratch object (phoneWorld keeps its turn history there)
   //   changed  true on the frame the leader becomes someone else
   //   energy   0..1 from everyone else's movement, null when the leader is alone
+  //   parts    everyone else, one each: { id, x: where they stand in the picture 0..1, act: their movement 0..1 }
   update(people, vw, vh, nowMs) {
     const o = this.o, P = this.players;
     const dt = this.lastT == null ? 0.033 : Math.min(0.5, Math.max(0.001, (nowMs - this.lastT) / 1000));
@@ -115,6 +116,7 @@ export class Crowd {
       lead: lead ? { id: lead.id, l: lead.at === nowMs ? lead.l : null, st: lead.st, near: lead.near } : null,
       changed: (lead?.id ?? null) !== (was?.id ?? null) && !!lead,
       n: this.players.length, others: others.length, move, energy: others.length ? this.energy : null,
+      parts: others.map(p => ({ id: p.id, x: p.c.x / vw, act: clamp01((p.move - o.moveMin) / (o.moveFull - o.moveMin)) })),
     };
   }
 }

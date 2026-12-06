@@ -368,15 +368,15 @@ async function startHub() {
     const f = { seen, yaw, on: A.on, lift: A.lift, spread: A.spread, eL: A.eL, eR: A.eR };
     const pc = cams[armCam]?.cr ? cams[armCam] : cams.find(c => c.cr);
     crowd = pc && now - pc.lastInf < 1500 ? pc.cr : null;
-    const s = orch.update(f, now, crowd);
+    const s = orch.update(f, now, crowd && { ...crowd, beat: tt * (track.bpm || 120) / 60 });
     if (now - lastPub >= 33) {
       lastPub = now; seq++;
       pkt = { t: 'o', n: seq, T: Math.max(0, (now - t0) / 1000), tt, yaw: f.yaw, on: f.on ? 1 : 0, lift: f.lift, spread: f.spread, seen: f.seen ? 1 : 0,
-        sel: s.sel, caught: s.caught ? 1 : 0, lv: [...s.out], br: [...s.br], tutti: s.tutti,
+        sel: s.sel, caught: s.caught ? 1 : 0, lv: [...s.out], br: [...s.bo], tutti: s.tutti,
         cl: [...s.lv], ppl: crowd?.n ?? 0, en: s.energy, k: s.k };
       publish(pkt);
     }
-    if (mixer && pkt) { mixer.setState({ lv: s.out, br: s.br }); mixer.sync(tt); }
+    if (mixer && pkt) { mixer.setState({ lv: s.out, br: s.bo }); mixer.sync(tt); }
     if (ROLE === 'solo') { curView = buildView(pkt || { lv: [], br: [] }, tt); rv.draw(curView, (now - t0) / 1000, 0.033); }
     frames++;
     if (now - fpsT > 500) { fps = Math.round(frames * 1000 / (now - fpsT)); frames = 0; fpsT = now;

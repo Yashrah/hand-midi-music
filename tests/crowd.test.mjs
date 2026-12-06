@@ -104,30 +104,35 @@ const dance = (t, amp = 20) => amp * Math.sin(t * 2 * Math.PI * 1.5);
   }
 }
 
-// --- 7. the mix: energy sets how many stems play and stillness hushes them ---
+// --- 7. everyone else: each person moves the section on their side of the picture; nothing gets dropped ---
 {
+  const c = new Crowd();
+  const r = run(c, 3, t => [person(320, 80), person(80, 45, dance(t)), person(560, 45)]);
+  const L = r.parts.find(q => q.x < 0.5), R = r.parts.find(q => q.x > 0.5);
+  ok(r.parts.length === 2 && L.act > 0.9 && R.act < 0.05, `parts: dancer on the left ${L?.act.toFixed(2)}, still on the right ${R?.act.toFixed(2)}`);
+  ok(Math.abs(L.x - 80 / VW) < 0.03 && Math.abs(R.x - 560 / VW) < 0.03, `parts carry where each stands (${L.x.toFixed(2)}, ${R.x.toFixed(2)})`);
+
   const stems = [0, 90, 180, 270].map(bearing => ({ bearing }));
   const f = { seen: true, yaw: 0, on: false, lift: 0, spread: 0, eL: -90, eR: -90 };
-  const mix = (energy, lv = [0.9, 0.8, 0.7, 0.6]) => {
-    const o = new Orchestra(stems); lv.forEach((v, i) => o.state.lv[i] = v);
-    let s; for (let i = 0; i < 150; i++) s = o.update(f, i * 33, energy === undefined ? null : { energy });
-    return s;
-  };
-  const playing = s => s.out.filter(v => v > 0.02).length;
-  const alone = mix(undefined);
-  ok(playing(alone) === 4 && Math.abs(alone.out[0] - 0.9) < 0.01 && alone.lv[0] === 0.9, 'no crowd: out equals what the conductor set');
-  ok(mix(null).out[3] > 0.59, 'energy null (conductor alone in the picture): nothing gated');
-  const hush = mix(0);
-  ok(playing(hush) === 1 && Math.abs(hush.out[0] - 0.9 * 0.35) < 0.02, `everyone still: 1 stem, hushed to ${hush.out[0].toFixed(2)}`);
-  ok(hush.lv.join() === '0.9,0.8,0.7,0.6', "the conductor's levels are kept under the hush");
-  for (const [e, n] of [[0.3, 2], [0.6, 3], [1, 4]]) ok(playing(mix(e)) === n, `energy ${e}: ${n} stems play`);
-  ok(Math.abs(mix(1).out[0] - 0.9) < 0.01, 'full energy: full level');
-  ok(mix(0.3).out[2] < 0.02 && mix(0.3).out[1] > 0.7, 'the loudest stems are the ones that stay');
-  // no flapping around a step, and fades instead of jumps
-  const o = new Orchestra(stems); [0.9, 0.8, 0.7, 0.6].forEach((v, i) => o.state.lv[i] = v);
-  let ks = new Set(), jump = 0, prev = null;
-  for (let i = 0; i < 300; i++) { const s = o.update(f, i * 33, { energy: 0.5 + 0.03 * Math.sin(i) });
-    if (i > 100) ks.add(s.k); if (prev) s.out.forEach((v, j) => jump = Math.max(jump, Math.abs(v - prev[j]))); prev = [...s.out]; }
-  ok(ks.size === 1, `energy wobbling around a step keeps one stem count (${[...ks]})`);
-  ok(jump < 0.08, `stems fade, largest step per frame ${jump.toFixed(3)}`);
+  const mix = (parts, secs = 4, bpm = 120) => { const o = new Orchestra(stems); o.setAll(0.8); let lo = [1, 1, 1, 1], hi = [0, 0, 0, 0], s;
+    for (let i = 0; i < secs * 30; i++) { const t = i / 30; s = o.update(f, t * 1000, parts && { parts, energy: 0, beat: t * bpm / 60 });
+      if (t > 2) s.out.forEach((v, j) => { lo[j] = Math.min(lo[j], v); hi[j] = Math.max(hi[j], v); }); }
+    return { s, lo, hi }; };
+
+  const alone = mix(null);
+  ok(alone.lo.every(v => Math.abs(v - 0.8) < 1e-6) && alone.s.bo.every(v => Math.abs(v - 0.6) < 1e-6), 'conductor alone: levels and brightness are exactly what was set');
+  const still = mix([{ id: 2, x: 0.1, act: 0 }, { id: 3, x: 0.9, act: 0 }]);
+  ok(still.lo.every(v => Math.abs(v - 0.8) < 1e-6) && still.s.bo.every(v => Math.abs(v - 0.6) < 1e-6), 'others standing still: nothing is hushed or dropped');
+  const one = mix([{ id: 2, x: 0.1, act: 1 }]);
+  ok(one.s.bo[0] > 0.95 && one.s.bo.slice(1).every(v => Math.abs(v - 0.6) < 1e-6), `a dancer on the far left brightens section 0 only (${one.s.bo.map(v => v.toFixed(2))})`);
+  ok(one.lo[0] < 0.4 && one.hi[0] > 0.75 && one.lo.slice(1).every(v => Math.abs(v - 0.8) < 1e-6), `...and makes it pump on the beat (${one.lo[0].toFixed(2)}..${one.hi[0].toFixed(2)}), the others steady`);
+  const right = mix([{ id: 2, x: 0.95, act: 1 }]);
+  ok(right.s.act[3] > 0.95 && right.s.act[0] < 0.01, 'a dancer on the far right moves the last section');
+  const two = mix([{ id: 2, x: 0.3, act: 0.2 }, { id: 3, x: 0.35, act: 1 }]);
+  ok(two.s.act[1] > 0.95, 'two people on one section: the livelier one counts');
+  // they stop: the section settles back without a jump
+  const o = new Orchestra(stems); o.setAll(0.8); let prev, jump = 0, s;
+  for (let i = 0; i < 240; i++) { const t = i / 30; s = o.update(f, t * 1000, { parts: [{ id: 2, x: 0.1, act: t < 3 ? 1 : 0 }], energy: 0, beat: 0.5 });
+    if (prev) jump = Math.max(jump, Math.abs(s.bo[0] - prev)); prev = s.bo[0]; }
+  ok(s.act[0] < 0.05 && Math.abs(s.bo[0] - 0.6) < 0.03 && jump < 0.05, `they stop: section 0 settles back (brightness ${s.bo[0].toFixed(2)}, largest step ${jump.toFixed(3)})`);
 }
