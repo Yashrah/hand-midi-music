@@ -99,7 +99,7 @@ const PROBE = HEAD + `uniform sampler2D uVel, uThermo; out vec4 o;
 void main(){ vec4 v = texture(uVel, uv), h = texture(uThermo, uv); o = vec4(v.w, h.w, length(v.xy), h.z); }`;
 const DRAW = HEAD + `
 uniform sampler2D uVel, uThermo; uniform vec2 texel, centre, res; uniform float time, zoom, cover, aspect; uniform int mode, round_;
-uniform vec4 flash[4]; out vec4 o;
+uniform vec4 flash[4]; uniform vec2 eye; uniform float face; out vec4 o;
 const vec2 SUN = vec2(.80, .60);
 float fbmN(vec2 p, int n){ float s = 0., a = .5, t = 0.; for (int i = 0; i < 5; i++){ if (i >= n) break; s += a * noise(p); t += a; p = p * 2.07 + 17.1; a *= .52; } return s / t; }
 float billow(vec2 x){ float s = 0., a = .5; for (int i = 0; i < 4; i++){ s += a * abs(2. * noise(x) - 1.); x = x * 2.1 + 9.7; a *= .5; } return 1. - s; }
@@ -171,6 +171,75 @@ void main(){
     vec2 gg = p / texel / 6.; col += .08 * step(.94, max(fract(gg.x), fract(gg.y)));
     float ang = atan(q.y, q.x * res.x / res.y), sweep = fract((ang / 6.2832) - time * .25);
     col += vec3(.1, .5, .2) * pow(sweep, 12.) + fl * vec3(1.);
+  } else if (mode == 3) {     // a window in the wall: the land outside, with the room's storm seen from the side
+    // Drawing only. The eye stands at 'eye' (grid 0..1) and looks along 'face'; lengths are in room widths.
+    // The cloud base is a flat layer HC above the eye, so a ray going up at angle el meets it HC / tan(el) away; the ground is HG below.
+    const float HC = .35, HG = .07, FAR = 5.;
+    vec2 w = uv - .5; w.x *= res.x / res.y;
+    float storm = cover, az = face + w.x * 1.6, el = (w.y + .14) * 1.05;
+    vec2 dir = vec2(cos(az), sin(az)), eyeA = vec2(eye.x * aspect, eye.y);
+    float ridge1 = .035 + .06 * fbmN(vec2(az * 2.2, 3.), 4), ridge2 = .012 + .035 * fbmN(vec2(az * 5. + 9., 7.), 5) + .006 * noise(vec2(az * 90., 1.));
+    float dist; vec3 c; vec2 at;
+    vec3 hazeC = mix(vec3(.74, .82, .92), vec3(.36, .39, .44), storm);
+    if (el > ridge1) {          // sky
+      dist = min(HC / tan(min(el, 1.5)), FAR * 3.); at = eyeA + dir * dist;
+      vec2 pc = vec2(at.x / aspect, at.y);
+      float soft = smoothstep(1.5, 5., dist);
+      float d = mix(thick(pc, storm), storm * .9, soft), d2 = thick(pc + SUN * .012 * vec2(1. / aspect, 1.), storm);
+      float al = 1. - exp(-d * mix(14., 7., storm)), thru = exp(-d * mix(.45, 1.25, storm));
+      vec3 sky = mix(mix(vec3(.62, .76, .93), vec3(.12, .30, .66), smoothstep(0., .7, el)), vec3(.33, .37, .43), smoothstep(.2, .9, storm));
+      vec3 cloud = mix(mix(vec3(.40, .43, .50), vec3(.045, .052, .07), smoothstep(.1, .9, storm)), mix(vec3(1.06, 1.04, 1.), vec3(.60, .63, .68), storm), thru);
+      cloud *= 1. + .9 * clamp(d - d2, -.25, .35) * (1. - .5 * storm) * (1. - soft);
+      c = mix(sky, cloud, al);
+      float lit = 0.; for (int i = 0; i < 4; i++){ vec2 dd = (pc - flash[i].xy) * vec2(aspect, 1.); lit += flash[i].z * exp(-dot(dd, dd) / .05); }
+      c += lit * vec3(.72, .80, 1.) * (.1 + 1.6 * al * (.25 + .75 * thru));
+      c = mix(c, hazeC, 1. - exp(-dist * .16));
+      dist = min(dist, FAR);
+    } else if (el > ridge2) {   // far hills
+      dist = 3.2; at = eyeA + dir * dist;
+      c = mix(vec3(.20, .30, .30), hazeC, .62) * (1. - .35 * storm);
+    } else if (el > 0.) {       // nearer wooded ridge
+      dist = 1.6; at = eyeA + dir * dist;
+      c = mix(vec3(.07, .15, .07), vec3(.12, .21, .09), noise(vec2(az * 60., el * 300.))) * (1. - .45 * storm);
+      c = mix(c, hazeC, .22);
+    } else {                    // the field in front
+      dist = min(HG / tan(max(-el, .002)), 1.6); at = eyeA + dir * dist;
+      vec2 pg = vec2(at.x / aspect, at.y);
+      vec4 hg = texture(uThermo, clamp(pg, 0., 1.));
+      float shade = 1. - .5 * smoothstep(0., .5, hg.z) - .3 * storm, wet = clamp(hg.w * 3., 0., 1.);
+      float near = exp(-dist * 2.5), tuft = mix(.5, fbmN(at * 55., 4), near), patch_ = fbmN(at * 4. + 3., 3);
+      c = mix(vec3(.26, .38, .12), vec3(.47, .48, .21), .6 * tuft + .4 * patch_) * shade;
+      c = mix(c, vec3(.10, .12, .12) + .25 * hazeC, wet * .6);
+      float lit = 0.; for (int i = 0; i < 4; i++){ vec2 dd = (pg - flash[i].xy) * vec2(aspect, 1.); lit += flash[i].z * exp(-dot(dd, dd) / .2); }
+      c += lit * vec3(.5, .55, .7) * .5;
+      c = mix(c, hazeC, (1. - exp(-dist * .5)) * .5);
+    }
+    // rain between the eye and what is seen: add up the rain along the line of sight (grey shafts hanging under the base)
+    float tau = 0.;
+    for (int i = 0; i < 12; i++){ vec2 s = eyeA + dir * dist * (float(i) + hash(gl_FragCoord.xy)) / 12.; vec2 sp = vec2(s.x / aspect, s.y);
+      tau += texture(uThermo, clamp(sp, 0., 1.)).w * step(0., sp.x) * step(sp.x, 1.) * step(0., sp.y) * step(sp.y, 1.); }
+    tau *= dist / 12.;
+    float streak = .75 + .5 * fbmN(vec2(az * 45. + el * 6., el * 2.5 + time * .5), 3);
+    float shaft = 1. - exp(-tau * 9. * streak);
+    vec3 rainC = mix(vec3(.60, .64, .70), vec3(.27, .30, .35), storm);
+    c = mix(c, rainC, shaft * .9);
+    // lightning: the whole view brightens, and a strike in front of the window is drawn from the cloud base to the ground
+    for (int i = 0; i < 4; i++){
+      vec2 f = vec2(flash[i].x * aspect, flash[i].y) - eyeA; float df = max(length(f), .15), da = atan(f.y, f.x) - az;
+      da = mod(da + 3.14159, 6.28318) - 3.14159;
+      float top = atan(HC, df), bot = -atan(HG, df), sd = float(i) * 13. + floor(flash[i].x * 97.);
+      float jag = (fbmN(vec2(el * 28., sd), 4) - .5) * .09 + (noise(vec2(el * 160., sd + 5.)) - .5) * .012;
+      float line = smoothstep(.006, 0., abs(da + jag * smoothstep(top, top - .1, el) )) * step(bot, el) * step(el, top + .03);
+      float glow = exp(-abs(da + jag) * 22.) * step(bot, el) * smoothstep(top + .15, top - .05, el);
+      c += flash[i].z * (vec3(1.) * line * 4. + vec3(.55, .62, 1.) * glow * .9 + vec3(.5, .55, .7) * .22 * (.4 + shaft));
+    }
+    // rain on this side of the glass when it rains where the eye stands
+    float here = texture(uThermo, clamp(eye, 0., 1.)).w, wind = texture(uVel, clamp(eye, 0., 1.)).x * .02;
+    vec2 rg = vec2((w.x + w.y * clamp(wind, -.4, .4)) * 70., w.y * 5. + time * 7.), rc = floor(rg), rf = fract(rg);
+    float drop = step(.7, hash(rc)) * smoothstep(.1, 0., abs(rf.x - .2 - .6 * hash(rc + 7.))) * smoothstep(0., .3, rf.y) * smoothstep(1., .5, rf.y);
+    c += drop * smoothstep(.03, .3, here) * .12 * vec3(.8, .86, .95);
+    col = c / (1. + .25 * c);
+    if (length(w) > .5 && round_ == 1) col = vec3(0);
   } else {                    // the ground under the rain: wet, rippled where it rains, lit by the flashes
     vec2 g = pa * 60.; vec2 id = floor(g); float ph = hash(id), rr = length(fract(g) - .5);
     float ring = sin(40. * rr - time * 9. - ph * 40.) * exp(-6. * rr) * smoothstep(0., .25, qr * 2. - ph * .6);
@@ -256,11 +325,11 @@ export class Storm {
     const gl = this.gl; gl.bindTexture(gl.TEXTURE_2D, this.zapTex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.pw, this.ph, gl.RED, gl.UNSIGNED_BYTE, mask); this.zapNow = 1;
   }
-  draw(w, h, { mode = 0, round = false, centre = [.5, .5], zoom = 1, cover = 0, flashes = [] } = {}) {
+  draw(w, h, { mode = 0, round = false, centre = [.5, .5], zoom = 1, cover = 0, flashes = [], eye = [.5, .5], face = 0 } = {}) {
     const gl = this.gl; const F = new Float32Array(16); flashes.slice(0, 4).forEach((f, i) => F.set([f.x, f.y, f.v, 0], i * 4));
     this.run(this.prog.DRAW, null, w, h, { uVel: this.a.vel, uThermo: this.a.thermo }, u => {
       gl.uniform2f(u.centre, centre[0], centre[1]); gl.uniform2f(u.res, w, h); gl.uniform1f(u.time, this.time); gl.uniform1f(u.zoom, zoom);
-      gl.uniform1f(u.cover, cover); gl.uniform1f(u.aspect, this.nx / this.ny); gl.uniform1i(u.mode, mode); gl.uniform1i(u.round_, round ? 1 : 0); gl.uniform4fv(u.flash, F);
+      gl.uniform1f(u.cover, cover); if (u.eye) gl.uniform2f(u.eye, eye[0], eye[1]); if (u.face) gl.uniform1f(u.face, face); gl.uniform1f(u.aspect, this.nx / this.ny); gl.uniform1i(u.mode, mode); gl.uniform1i(u.round_, round ? 1 : 0); gl.uniform4fv(u.flash, F);
     });
   }
 }

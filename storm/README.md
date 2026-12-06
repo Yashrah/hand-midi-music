@@ -17,7 +17,8 @@ Static page, no build step: `python3 -m http.server 8001`, then
 | `demo` | `2` when there is no `relay` | 0–6 simulated people |
 | `act` | `mix` | `stand`, `walk`, `wave`, or `mix` (each person changes every 8 s) |
 | `panel` | `ceiling` | `ceiling`, `circle1`, `circle2` |
-| `view` | ceiling `sky`, circle1 `own`, circle2 `radar` | `sky`, `own` (close view of one person's cloud), `radar` (rain rate, charge, wind grid), `ground` (the wet ground under the rain) |
+| `view` | ceiling `sky`, circles `window` | `sky`, `window` (the land outside with the room's storm seen from the side), `own` (close view of one person's cloud), `radar` (rain rate, charge, wind grid), `ground` (the wet ground under the rain) |
+| `face` | circle1 `90`, circle2 `270` | which way a `window` looks out, in degrees: 0 = along the room away from the phone, 90 and 270 = the two long walls. A guess until the panels' real places are known |
 | `size` | the window | drawing size in pixels, e.g. `3840x1600` or `3840x1560` (the two sources disagree) |
 | `res` | `1`, lowered by itself under 45 fps | share of that size actually drawn |
 | `grid` | `384x160` | simulation grid |
@@ -80,3 +81,9 @@ shades it with one rule from real clouds: light comes through thin cloud (bright
 Everything finer than a cell is drawn noise, not physics: the rounded heaps of young cumulus, the billows of the storm base,
 and the grey deck that fills the gaps between people's clouds as the storm matures. Rain is drawn as a pale curtain that hides the base.
 A shelf cloud at the outflow edge is not drawn yet.
+
+The `window` view (the circles' default) is scenery, drawn the same way: a field, a wooded ridge and far hills are invented.
+The sky in it is the simulated cloud layer seen at a slant from just beyond the opposite wall, so a cloud over someone standing
+towards that panel's wall shows towards the horizon in that window. Grey rain shafts are the simulated rain added up along each line of sight,
+drops streak the glass when it rains where the viewer stands, and each strike the ceiling makes is drawn from the cloud base to the ground
+in the direction it happened. The cloud base height, eye height and the shape of the bolt in this view are invented.
