@@ -162,7 +162,7 @@ void main() {
   }
   vec2 q = (p - v * uDt) * (1. - uZoom * uDt);
   vec2 uv = q * m / uRes + 0.5 + vec2(uShift, 0.) / uRes;   // uShift: whole pixels, so a scrolling cloth stays sharp
-  vec4 c = uv.x > 1. ? vec4(0.) : texture(uPrev, uv) * uDecay;
+  vec4 c = uv.x > 1. || uv.x < 0. ? vec4(0.) : texture(uPrev, uv) * uDecay;
   // hands lay down pigment; more when they move or play
   for (int k = 0; k < 2; k++) {
     float h = k == 0 ? h0 : h1;

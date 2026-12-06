@@ -430,6 +430,21 @@ function ripple(x, y, amp = 1) {
   const [gx, gy] = toGL(x, y);
   ripples.push({ x: gx, y: gy, t0: performance.now(), amp });
   if (ripples.length > 4) ripples.shift();
+  if (span() === 'waves') { fronts.push({ x: gx, y: gy, d: 1, next: 0.2, amp }, { x: gx, y: gy, d: -1, next: 0.2, amp }); while (fronts.length > 2) fronts.shift(); }
+}
+// The ceiling runs the length of the room. On a wide window (or with &span=) each mode uses that length its own way:
+// follow = paint above each person, waves = a note sends a front to both ends, river = the paint flows end to end.
+// &span=follow|waves|river|off overrides the mode's choice; &along=depth places people by distance from a camera at the end wall.
+const SPAN = { takemitsu: 'river', debussy: 'river', dvorak: 'follow', egypt: 'follow', custom: 'follow', part: 'waves', stravinsky: 'waves', techno: 'waves' };
+const SPAN_Q = Q.get('span'), ALONG_DEPTH = Q.get('along') === 'depth', fronts = [];
+function span() { return SPAN_Q === 'off' || (!SPAN_Q && W / H < 2) ? null : SPAN_Q || SPAN[profile.id] || 'follow'; }
+function stepFronts(now, dt) {
+  const half = W / Math.min(W, H) / 2;
+  for (let i = fronts.length - 1; i >= 0; i--) { const f = fronts[i];
+    f.x += f.d * dt * 0.8;
+    if (Math.abs(f.x) > half) { fronts.splice(i, 1); continue; }
+    if ((f.next -= dt) <= 0) { f.next = 0.2; ripples.push({ x: f.x, y: f.y, t0: now, amp: f.amp * 0.8 }); if (ripples.length > 4) ripples.shift(); }
+  }
 }
 
 function frame(now) {
@@ -465,6 +480,7 @@ function frame(now) {
     handBuf[hi * 3 + 1] = st.pts ? st.vis : 0;
     handBuf[hi * 3 + 2] = 0.55 + (1 - st.dims.space) * 0.9 + (st.down ? 0.35 : 0); // closer / pinching = pushes out further
   });
+  stepFronts(now, Math.min(0.1, (now - lastFrame) / 1000 || 0.016));
   ripBuf.fill(0);
   ripples.forEach((r, i) => ripBuf.set([r.x, r.y, (now - r.t0) / 1000, r.amp], i * 4));
 
@@ -473,6 +489,9 @@ function frame(now) {
   let L = LOOKS[lookIdx];
   if (L.nature) L = natureLook(L, dt, now);
   if (L.fire) L = fireLook(L, dt, now);
+  const sp = span();
+  if (sp === 'river') { if (!L.nature) updateMood(dt); L = { ...L, streamDir: [1, 0], stream: Math.max(L.stream || 0, 0.12 + 0.3 * mood.energy) }; }
+  else if (sp === 'waves') L = { ...L, rip: Math.max(L.rip ?? 1, 0.7) };
   pulse = Math.max(pulse * Math.pow(0.02, dt), techno?.running ? techno.pulse : 0, groove?.takePulse() ?? 0); if (techno) techno.pulse = 0;
   if (painter && L.id !== 'orb') {
     HAND_KEYS.forEach((k, hi) => {
@@ -627,6 +646,7 @@ window.processResults = processResults;
 window.__phone = () => bodyCam?.packet && { n: bodyCam.packet.n, playing: Object.values(hands).some(st => st.down), look: LOOKS[lookIdx].id, audio: ctx?.state }; // for tools/phone-check.mjs
 // hands are processed as they come; dancers (body mode) are first turned into hands for this screen's shape
 function feed(res, vw, vh) {
+  if (res.body && ALONG_DEPTH && span()) res = { ...res, body: { ...res.body, v: (res.body.v || []).map(v => v && { ...v, c: 0.08 + 0.84 * (1 - v.s) }) } };
   if (res.body) { if (grooveAuto && groove && !groove.mode) setGroove(1); groove?.lock(res.body); processResults(bodyHands(res.body, W / H, TOP, BOTTOM), W, H); }
   else processResults(res, vw, vh);
   if (!groove?.mode) return;
