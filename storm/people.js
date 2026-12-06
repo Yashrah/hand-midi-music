@@ -1,6 +1,6 @@
 // People → sources for the storm. Two feeds: a stand-in crowd (demo) and the phone/ tracker's keypoint messages.
 // Output of both: [{ id, x, y (0..1 along / across the room), energy 0..1, turb 0..1, wx, wy (wind, -1..1) }]
-export const PEOPLE = { maxSeen: 12,
+export const PEOPLE = { maxSeen: 12, maxSenders: 16,
   walkFull: 1.2,      // walking speed (m/s) that counts as full movement
   wristMin: 0.4, wristFull: 2.5,   // wrist speed (torso lengths / s) where arm movement starts to count / is full (same as phone/config.js move)
   attackS: 2.0, releaseS: 3.5,     // how fast the energy follows movement up and down
@@ -56,7 +56,8 @@ export class Tracker {
     if (msg.s != null && Number.isFinite(msg.n)) {
       const last = (this.seq ??= new Map()).get(msg.s);
       if (last != null && msg.n <= last && last - msg.n < 300) return;
-      this.seq.set(msg.s, msg.n);
+      this.seq.delete(msg.s); this.seq.set(msg.s, msg.n);
+      if (this.seq.size > PEOPLE.maxSenders) this.seq.delete(this.seq.keys().next().value);   // forget the sender heard from longest ago
     }
     const seen = (Array.isArray(msg.p) ? msg.p.slice(0, PEOPLE.maxSeen) : []).filter(k => Array.isArray(k) && k.length >= 27).map(k => Tracker.locate(k, msg.vw, msg.vh, msg.fov || 106, this.room)).filter(Boolean);
     for (const q of this.list) q.hit = false;

@@ -58,5 +58,7 @@ function field(charges) {            // [x, y, amount]; cloud everywhere
   // a message with far too many skeletons is cut down
   const big = new Tracker(room); big.onMessage({ t: 'b', vw: 1280, vh: 720, fov: 106, p: Array.from({ length: 5000 }, (_, i) => kp(i / 5000, 0.1)) }, 0);
   assert.ok(big.list.length <= 12);
+  for (let i = 0; i < 1000; i++) big.onMessage({ t: 'b', n: 1, s: 'x' + i, vw: 1280, vh: 720, fov: 106, p: [] }, i);
+  assert.ok(big.seq.size <= 16, 'sender history stays small');
 }
 console.log('storm tests passed');
