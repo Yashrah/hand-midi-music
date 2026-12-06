@@ -142,7 +142,7 @@ export class Player {
     const [, , midi, inst, sec, level, flags, cnt] = n, c = this.c, S = this.score;
     const t = Math.max(now + 0.005, now + (b - this.beat) * spb), name = S.instruments[inst];
     const short = flags & 1 ? 0.5 : flags & 16 ? 1 : 1 - 0.5 * c.art;               // staccato, tenuto, or as the hands say
-    const pk = this.pick(name, flags, d * spb * short), plucked = pk.once;
+    const pk = this.pick(name, flags, (carried ? n[1] : d) * spb * short), plucked = pk.once;
     if (!this.banks.get(pk.key)?.length || (carried && plucked)) return;            // nor is a struck or plucked note struck again when the playhead lands inside it                                    // no recording of it: no sound, so no picture either
     const len = Math.max(0.07, d * spb * (plucked ? 1 : short));
     const amp = Math.pow(level, 1.5) * pk.gain * Math.sqrt(cnt) * (flags & 2 ? 1 + 0.3 * c.art : 1) * 0.6;
