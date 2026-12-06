@@ -42,7 +42,8 @@ async function startRelay() {
   const { CONFIG } = await import('../phone/config.js');
   const q = Q.get('relay'), urls = q === '1' ? CONFIG.net.relays : q.split(',');
   await new Promise((ok, bad) => { const s = document.createElement('script'); s.src = CONFIG.net.mqttLib; s.onload = ok; s.onerror = bad; document.head.append(s); });
-  const cams = (Q.get('cams') || 'front').split(',');
+  // one camera only: every skeleton is placed from the single phone position `front`, so a second camera would put the same person somewhere else
+  const cams = (Q.get('cams') || 'front').split(',').slice(0, 1);
   for (const url of urls) {
     const c = mqtt.connect(url, { reconnectPeriod: 2000, connectTimeout: 8000, keepalive: 20 });
     c.on('connect', () => { relayUp++; c.subscribe(cams.map(n => `handmusic/${ROOM}/${n}/b`)); });

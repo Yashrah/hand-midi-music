@@ -25,7 +25,8 @@ Static page, no build step: `python3 -m http.server 8001`, then
 | `km` | `3` | how many km of sky the room's long side stands for; sets how long thunder takes |
 | `spk` | `4` | side of the speaker square in metres (assumed centred in the room, channels FL, FR, RL, RR, front = the phone's wall) |
 | `flipx`, `flipy` | off | mirror the picture if the screen is mounted the other way round |
-| `relay`, `room`, `cams` | – | as in `phone/` |
+| `relay`, `room` | – | as in `phone/` |
+| `cams` | `front` | name of the one phone to listen to (only the first name is used; two cameras are not combined yet) |
 | `sound=0`, `ui=0` | – | no sound; no readout |
 
 Keys: `0`–`6` people, `Q` stand, `W` walk, `E` wave, `R` mix, `V` view, `H` hide the readout.
