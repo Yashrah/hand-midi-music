@@ -707,9 +707,30 @@ function connectHub() {
   c.on('close', () => { if (hub === c) { net.status = 'camera disconnected'; hub = null; retry(1000); } });
   retry(6000); // if nothing opens, try again
 }
+// Second route for when PeerJS's public server refuses the network (429 on a shared venue address): the phone page,
+// opened with &relay=1, also publishes every frame to public MQTT relays; listen there and take whichever copy comes first.
+const RELAYS = Q.get('relay') === '0' ? [] : ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+let phoneSess = null;
+function initRelay() {
+  if (!RELAYS.length || !PHONE) return;
+  const sc = document.createElement('script'); sc.src = 'https://unpkg.com/mqtt@5.17.0/dist/mqtt.min.js';
+  sc.onload = () => { for (const url of RELAYS) {
+    const m = mqtt.connect(url, { reconnectPeriod: 2000, connectTimeout: 8000, keepalive: 20 });
+    m.on('connect', () => m.subscribe(`handmusic/${ROOM}/${PHONE}/b`));
+    m.on('error', () => {});
+    m.on('message', (topic, payload) => {
+      let d; try { d = JSON.parse(payload.toString()); } catch { return; }
+      if (d?.t !== 'b') return;
+      if (!hub?.open) net.status = 'receiving through the relay';
+      onHubData(d);
+    });
+  } };
+  document.head.appendChild(sc);
+}
 function onHubData(d) {
   if (!d) return;
   if (d.t === 'b' && bodyCam) { // the phone page: everyone it sees, as 13 keypoints each
+    if (d.s !== phoneSess) { phoneSess = d.s; lastSeq = -1; }
     if (d.n <= lastSeq && lastSeq - d.n < 1000) return;
     lastSeq = d.n; net.lastRx = performance.now();
     const res = bodyCam.fromPoses(phonePoses(d), performance.now(), (d.vw || 16) / (d.vh || 9));
@@ -835,8 +856,9 @@ async function start(chosen) {
     }
     if (role !== 'solo') {
       msg.textContent = 'Connecting…';
-      await loadPeerJS();
-      role === 'cam' ? initCamNet() : initViewNet();
+      if (role === 'view') initRelay();
+      try { await loadPeerJS(); } catch (e) { if (!(PHONE && RELAYS.length)) throw e; }
+      if (window.Peer) role === 'cam' ? initCamNet() : initViewNet();
     }
     $('start').classList.add('hidden');
     if (role !== 'view' && !DEMO) schedule();
