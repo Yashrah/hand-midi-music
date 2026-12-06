@@ -30,7 +30,8 @@ export class Panel {
 
   // the still ground under the marks: three materials along the ceiling, one on a circle
   ground(look) {
-    const key = look + this.cv.width + 'x' + this.cv.height;
+    const size = this.cv.width + 'x' + this.cv.height, key = look + size;
+    if (this.groundSize !== size) { this.grounds = {}; this.groundSize = size; }   // a resize drops the old bitmaps
     if (this.grounds[key]) return this.grounds[key];
     const c = document.createElement('canvas'); c.width = this.cv.width; c.height = this.cv.height;
     const g = c.getContext('2d'), W = c.width, H = c.height;
