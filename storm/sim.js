@@ -2,7 +2,7 @@
 // Fluid solver after Jos Stam, "Stable Fluids" (SIGGRAPH 1999): semi-Lagrangian advection + Jacobi pressure projection.
 // Everything else (cloud, rain, charge) is written for this project; README.md says what is physical and what is not.
 export const P = {             // every constant of the model; units are grid cells and seconds unless noted
-  heat: 1.1, moist: 0.9,       // a moving person: heating and moistening per second at full energy
+  heat: 0.75, moist: 0.6,       // a moving person: heating and moistening per second at full energy
   base: 0.06,                  // share of that which a person standing still keeps
   radius: 15,                  // size of a person's source, cells
   qv0: 0.72, qs0: 1.0,         // background vapour, saturation at rest (vapour is in units of that saturation)
@@ -100,6 +100,35 @@ void main(){ vec4 v = texture(uVel, uv), h = texture(uThermo, uv); o = vec4(v.w,
 const DRAW = HEAD + `
 uniform sampler2D uVel, uThermo; uniform vec2 texel, centre, res; uniform float time, zoom, cover, aspect; uniform int mode, round_;
 uniform vec4 flash[4]; out vec4 o;
+const vec2 SUN = vec2(.80, .60);
+float fbmN(vec2 p, int n){ float s = 0., a = .5, t = 0.; for (int i = 0; i < 5; i++){ if (i >= n) break; s += a * noise(p); t += a; p = p * 2.07 + 17.1; a *= .52; } return s / t; }
+float billow(vec2 x){ float s = 0., a = .5; for (int i = 0; i < 4; i++){ s += a * abs(2. * noise(x) - 1.); x = x * 2.1 + 9.7; a *= .5; } return 1. - s; }
+// Drawing only. What is simulated is one cloud-water value per cell; real cloud has detail at every size, so the detail is added here.
+float cfbm(vec2 x){ float s = 0., a = .5; mat2 m = mat2(1.6, 1.2, -1.2, 1.6); for (int i = 0; i < 5; i++){ s += a * noise(x); x = m * x + 3.7; a *= .5; } return s / .97; }
+float wide(vec2 p){
+  vec2 r = .05 * vec2(1. / aspect, 1.); float s = 0.;
+  for (int i = 0; i < 8; i++){
+    float a = 6.2832 * float(i) / 8., k = (i % 2 == 0) ? 1. : .5;
+    vec4 h = texture(uThermo, clamp(p + r * k * vec2(cos(a), sin(a)), 0., 1.)); s += h.z + .35 * h.w;
+  }
+  vec4 h = texture(uThermo, clamp(p, 0., 1.));
+  return (s + 2. * (h.z + .35 * h.w)) / 10.;
+}
+// optical thickness of cloud overhead: each person's cloud, pushed around and broken up at several sizes,
+// plus a deck that fills in between the cells as the storm matures (cells merging under a shared anvil)
+float thick(vec2 p, float storm){
+  vec2 pa = vec2(p.x * aspect, p.y), dr = vec2(time * .010, time * .004);
+  vec2 w1 = vec2(cfbm(pa * 1.6 + dr), cfbm(pa * 1.6 + 19.3 - dr)) - .5;
+  vec2 w2 = vec2(cfbm(pa * 6.5 + 7.1 + dr * 2.), cfbm(pa * 6.5 + 53.9)) - .5;
+  float base = wide(p + (w1 * mix(.06, .15, storm) + w2 * .035) * vec2(1. / aspect, 1.));
+  float n = smoothstep(.2, .8, cfbm(pa * 3.0 + w1 * 1.2 + dr));
+  float puff = billow(pa * 2.4 + w2 * 1.5 + dr) * .75 + billow(pa * 7. + 5. - dr) * .25;      // rounded heaps, for young cumulus
+  float f = cfbm(pa * 13. + w2 * 3. - dr * 3.);
+  float young = max(0., base * 8. - 2.2 * (1. - puff)) * 1.6, old = max(0., base * 4.2 * (.3 + 1.4 * n) - .3 * (1. - n) - .15 * (1. - f));
+  float cell = mix(young, old, smoothstep(.15, .7, storm));
+  float deck = pow(storm, 1.3) * 2.2 * smoothstep(.62 - .5 * storm, .85, cfbm(pa * 1.9 + w1 * 1.5 + 11. - dr)) * (.35 + 1.3 * n);
+  return (cell + deck) * (.7 + .6 * f);
+}
 void main(){
   vec2 q = uv - .5; if (round_ == 1) { q.x *= res.x / res.y; if (length(q) > .5) { o = vec4(0, 0, 0, 1); return; } q.x /= aspect; }
   vec2 p = centre + q * zoom, pa = vec2(p.x * aspect, p.y);
@@ -111,18 +140,29 @@ void main(){
   for (int i = 0; i < 4; i++){ vec2 d = (p - flash[i].xy) * vec2(aspect, 1.); float f = flash[i].z * exp(-dot(d, d) / .05); fl += f; }
   vec3 col;
   if (mode == 0) {            // the sky from below
-    float detail = fbm(pa * 14. + vec2(time * .05, 0.)) ;
-    float tau = max(0., qc * (.12 + 2.6 * detail * detail) + .6 * qr) * 2.6;
-    float tr = exp(-tau);
-    vec3 sky = mix(vec3(.20, .45, .80), vec3(.05, .07, .12), cover) * (1. - .25 * length(q));
-    vec3 cloud = mix(vec3(.96, .97, 1.), mix(vec3(.42, .45, .52), vec3(.13, .14, .19), cover), smoothstep(.4, 3.6, tau));
-    cloud = mix(cloud, cloud * vec3(.55, .6, .75), cover * .6);
-    col = mix(sky, cloud, 1. - tr);
-    col += fl * vec3(.75, .8, 1.) * (.25 + 1.2 * (1. - tr));
-    // rain coming down at the viewer: short-lived drops, more of them where it rains harder
-    vec2 g = pa * 150. + wob * 3.; float t = floor(time * 14.);
-    float drop = step(1. - min(.35, qr * 1.1), hash(floor(g) + t * 3.1)) * smoothstep(.02, .12, qr) * smoothstep(.3, .05, length(fract(g) - .5 - .2 * (vec2(hash(floor(g) + 5.), hash(floor(g) + 9.)) - .5)));
-    col += drop * vec3(.5, .6, .75) * (.35 + fl);
+    // Not physical, but built like a lit volume: the coarse cloud water is eroded with noise into a density,
+    // the sun's light is dimmed by the density between it and each point (bright sunward edges, shaded far sides),
+    // and thick cloud lets little light through to the viewer underneath (dark bases).
+    // Light from above comes through thin cloud (bright white) and is blocked by thick cloud (dark base): Beer's law on the thickness.
+    float storm = cover, d = thick(p, storm), d2 = thick(p + SUN * .012 * vec2(1. / aspect, 1.), storm);
+    float al = 1. - exp(-d * mix(14., 7., storm)), thru = exp(-d * mix(.45, 1.25, storm));
+    vec3 zen = mix(vec3(.10, .27, .62), vec3(.40, .60, .86), smoothstep(.0, .9, length(q * vec2(1., 1.6))));
+    vec3 sky = mix(zen, vec3(.33, .37, .43), smoothstep(.2, .9, storm));
+    vec3 lightC = mix(vec3(1.06, 1.04, 1.0), vec3(.60, .63, .68), storm);
+    vec3 baseC = mix(vec3(.40, .43, .50), vec3(.045, .052, .07), smoothstep(.1, .9, storm));
+    vec3 cloud = mix(baseC, lightC, thru);
+    cloud *= 1. + .9 * clamp(d - d2, -.25, .35) * (1. - .5 * storm);      // side facing the sun is brighter
+    col = mix(sky, cloud, al);
+    // rain: a pale grey curtain that hides the cloud base, with sparse drops streaking outward from straight overhead
+    float veil = smoothstep(.02, .4, qr) * (.7 + .3 * fbm(pa * 3. + vec2(0., time * .3)));
+    col = mix(col, mix(vec3(.50, .53, .58), vec3(.22, .245, .29), storm), veil * .8);
+    float ang = atan(q.y, q.x * res.x / res.y), rad = length(q * vec2(res.x / res.y, 1.));
+    vec2 rg = vec2(ang * 60., rad * 9. - time * 5.), rc = floor(rg), rf = fract(rg);
+    float on = step(.82, hash(rc)), dropS = on * smoothstep(.12, 0., abs(rf.x - .2 - .6 * hash(rc + 7.))) * smoothstep(0., .3, rf.y) * smoothstep(1., .6, rf.y);
+    col += dropS * veil * smoothstep(.05, .35, rad) * .06 * vec3(.75, .82, .9);
+    // lightning lights the cloud from inside: strongest in thick cloud near the channel, spilling onto the rain
+    col += fl * vec3(.72, .80, 1.) * (.10 + 1.6 * al * (.25 + .75 * thru) + .5 * veil);
+    col = col / (1. + .25 * col);
   } else if (mode == 1) {     // radar: rain rate in colour, charge as red/blue tint, wind as streaks
     float r = clamp(qr * 2.2, 0., 1.);
     col = vec3(.01, .03, .03) + smoothstep(.02, .2, qc) * vec3(0., .12, .08);

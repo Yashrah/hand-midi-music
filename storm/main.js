@@ -117,12 +117,12 @@ function drawBolts() {
     const jit = s.cells.map(() => [(r() - 0.5) * 0.8 / storm.pw, (r() - 0.5) * 0.8 / storm.ph]), onMain = new Set(s.main);
     const grown = Math.min(s.cells.length, Math.ceil(s.cells.length * age / 0.05) + 1);     // the channel is drawn growing for the first 50 ms
     const px = k => { const [x, y] = toScreen(s.cells[k].x + jit[k][0], s.cells[k].y + jit[k][1]); return [x * w, y * h]; };
-    for (const pass of [0, 1]) {
+    for (const pass of [0, 1, 2]) {
       b2.beginPath();
-      for (let k = 1; k < grown; k++) { if (onMain.has(k) !== (pass === 1)) continue; const a = px(s.cells[k].parent), b = px(k); b2.moveTo(a[0], a[1]); b2.lineTo(b[0], b[1]); }
-      const lw = (pass ? 4.5 : 1.6) * (w / 1920) * (1 + s.energy) / (CIRCLE >= 0 ? Math.max(cam.zoom, 0.3) : 1) * (CIRCLE >= 0 ? 0.5 : 1);
-      b2.shadowColor = 'rgba(150,170,255,1)'; b2.shadowBlur = (pass ? 22 : 8) * w / 1920;
-      b2.strokeStyle = `rgba(${pass ? '235,240,255' : '170,185,255'},${(pass ? 1 : 0.6) * flick})`; b2.lineWidth = lw; b2.stroke();
+      for (let k = 1; k < grown; k++) { if (onMain.has(k) !== (pass >= 1)) continue; const a = px(s.cells[k].parent), b = px(k); b2.moveTo(a[0], a[1]); b2.lineTo(b[0], b[1]); }
+      const lw = [1.6, 9, 2.6][pass] * (w / 1920) * (1 + s.energy) / (CIRCLE >= 0 ? Math.max(cam.zoom, 0.3) : 1) * (CIRCLE >= 0 ? 0.5 : 1);
+      b2.shadowColor = 'rgba(150,170,255,1)'; b2.shadowBlur = [8, 40, 14][pass] * w / 1920;
+      b2.strokeStyle = `rgba(${['175,190,255', '120,150,255', '255,255,255'][pass]},${[0.6, 0.35, 1][pass] * flick})`; b2.lineWidth = lw; b2.stroke();
     }
   }
 }
@@ -149,7 +149,7 @@ function step(dt) {
     lastState = regions(probe); intensity = lastState.intensity;
     if (LEADS && (stateIn -= 1 / 15) <= 0) { stateIn = 0.1; emit({ type: 'state', t: simT, intensity, people: people.length, ...lastState }); audio?.set(lastState.speakers); }
   }
-  cover += (clamp(lastState ? lastState.cloud * 9 + lastState.rain * 14 : 0) - cover) * Math.min(1, dt / 1.5);
+  cover += (clamp(lastState ? lastState.cloud * 9 + lastState.rain * 6 : 0) - cover) * Math.min(1, dt / 1.5);
   // which part of the sky this surface shows
   const me = people[CIRCLE] || people[0];
   cam = view === 'own' && me ? { centre: [cam.centre[0] + (me.x - cam.centre[0]) * Math.min(1, dt * 3), cam.centre[1] + (me.y - cam.centre[1]) * Math.min(1, dt * 3)], zoom: CIRCLE >= 0 ? 0.55 : 0.4 }

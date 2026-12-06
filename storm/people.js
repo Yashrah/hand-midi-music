@@ -3,7 +3,7 @@
 export const PEOPLE = {
   walkFull: 1.2,      // walking speed (m/s) that counts as full movement
   wristMin: 0.4, wristFull: 2.5,   // wrist speed (torso lengths / s) where arm movement starts to count / is full (same as phone/config.js move)
-  attackS: 0.4, releaseS: 2.5,     // how fast the energy follows movement up and down
+  attackS: 2.0, releaseS: 3.5,     // how fast the energy follows movement up and down
   goneMs: 1500, matchM: 1.2, torsoM: 0.5,
 };
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));

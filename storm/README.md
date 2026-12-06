@@ -71,3 +71,11 @@ has fewer than 4 channels.
 
 `sim.js` GPU simulation and drawing (`P` = every constant) · `lightning.js` channel growth (`L`) · `people.js`
 demo crowd and tracker · `audio.js` · `main.js` the page. Test: `node tests/storm.test.mjs`.
+
+## How the sky is drawn (not simulated)
+
+The simulation gives one cloud-water value per cell. The sky view turns that into a thickness of cloud overhead and
+shades it with one rule from real clouds: light comes through thin cloud (bright) and is blocked by thick cloud (dark base).
+Everything finer than a cell is drawn noise, not physics: the rounded heaps of young cumulus, the billows of the storm base,
+and the grey deck that fills the gaps between people's clouds as the storm matures. Rain is drawn as a pale curtain that hides the base.
+A shelf cloud at the outflow edge is not drawn yet.
