@@ -78,6 +78,7 @@ import { STYLES, gate, Conductor } from './play.js';
 import { demoResult } from './demo.js';
 import { bodyHands, applyZone, demoPoses, bodyStatus } from './body.js';
 import { BodyCam, openCamera, nextCamera } from './bodycam.js';
+import { phonePoses } from './phonebody.js';
 import { Groove, GROOVE_MODES } from './groove.js';
 const MP_VER = '0.10.14';
 const MP_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}`;
@@ -90,7 +91,10 @@ const video = $('video'), glc = $('gl'), ui = $('ui'), g = ui.getContext('2d'), 
 const Q = new URLSearchParams(location.search);
 let role = ['solo', 'cam', 'view'].includes(Q.get('role')) ? Q.get('role') : null;
 const ROOM = (Q.get('room') || 'node').toLowerCase().replace(/[^a-z0-9-]/g, '') || 'node';
-const HUB_ID = `handmusic-${ROOM}-cam`;
+// ?phone=front: the tracking comes from the phone page (phone/?role=cam&room=…), which follows everyone in the room
+const PHONE = (Q.get('phone') || '').toLowerCase().replace(/[^a-z0-9-]/g, '');
+if (PHONE && !role) role = 'view';
+const HUB_ID = `handmusic-${ROOM}-${PHONE || 'cam'}`;
 const linkFor = r => `${location.origin}${location.pathname}?role=${r}&room=${ROOM}`;
 const clamp01 = v => Math.max(0, Math.min(1, v));
 const lerp = (a, b, k) => a + (b - a) * k;
@@ -120,10 +124,10 @@ let styleIdx = Math.max(0, STYLES.findIndex(s => s.id === (Q.get('play') || '').
 const conductor = new Conductor();
 const DEMO = Q.get('demo') === '1'; // synthetic hands instead of a camera
 // body mode (?body=1): whole bodies instead of hands, for people dancing in a room in front of a phone's rear camera. See body.js.
-let BODY = Q.get('body') === '1', bodyCam = null;
+let BODY = Q.get('body') === '1' || !!PHONE, bodyCam = null;
 // groove (?groove=0|1|2, or the Groove button): a beat the room earns by moving, and optionally pitch locked to it. See groove.js.
 let groove = null, grooveAuto = Q.get('groove') == null; // auto: off for hands, the beat comes on by itself for dancers
-const bodyOpts = { mirror: Q.get('mirror') !== '0', ...(Q.get('zones') ? { zones: Q.get('zones').split(',').map(Number) } : {}), ...(+Q.get('people') ? { people: +Q.get('people') } : {}) };
+const bodyOpts = { mirror: Q.get('mirror') !== '0', ...(Q.get('zones') ? { zones: Q.get('zones').split(',').map(Number) } : {}), ...(+Q.get('people') ? { people: +Q.get('people') } : PHONE ? { people: 6 } : {}) };
 let lookIdx = 0, lookPinned = Q.get('look') != null; // a look chosen by hand (or URL) survives mode changes until Mode is pressed
 if (lookPinned) lookIdx = Math.max(0, LOOKS.findIndex(l => l.id === Q.get('look').toLowerCase()));
 const TOP = 0.12, BOTTOM = 0.88; // playable vertical region (fraction of screen)
@@ -620,6 +624,7 @@ function conductHand(st, key, now) {
   }
 }
 window.processResults = processResults;
+window.__phone = () => bodyCam?.packet && { n: bodyCam.packet.n, playing: Object.values(hands).some(st => st.down), look: LOOKS[lookIdx].id, audio: ctx?.state }; // for tools/phone-check.mjs
 // hands are processed as they come; dancers (body mode) are first turned into hands for this screen's shape
 function feed(res, vw, vh) {
   if (res.body) { if (grooveAuto && groove && !groove.mode) setGroove(1); groove?.lock(res.body); processResults(bodyHands(res.body, W / H, TOP, BOTTOM), W, H); }
@@ -704,7 +709,12 @@ function connectHub() {
 }
 function onHubData(d) {
   if (!d) return;
-  if (d.t === 'h') {
+  if (d.t === 'b' && bodyCam) { // the phone page: everyone it sees, as 13 keypoints each
+    if (d.n <= lastSeq && lastSeq - d.n < 1000) return;
+    lastSeq = d.n; net.lastRx = performance.now();
+    const res = bodyCam.fromPoses(phonePoses(d), performance.now(), (d.vw || 16) / (d.vh || 9));
+    net.remote = { fps: d.fps, inf: d.inf, age: d.age, b: res.body }; feed(res);
+  } else if (d.t === 'h') {
     if (d.n <= lastSeq && lastSeq - d.n < 1000) return; // stale packet that arrived out of order
     lastSeq = d.n; net.lastRx = performance.now(); net.remote = d;
     feed(d.b ? { body: d.b } : {
@@ -801,7 +811,7 @@ async function start(chosen) {
   btns.forEach(b => b.disabled = true);
   try {
     role = chosen;
-    const keep = ['mirror', 'zones', 'people', 'camera', 'model', 'groove'].filter(k => Q.get(k) != null).map(k => `&${k}=${Q.get(k)}`).join('');
+    const keep = ['phone', 'profile', 'look', 'mirror', 'zones', 'people', 'camera', 'model', 'groove'].filter(k => Q.get(k) != null).map(k => `&${k}=${Q.get(k)}`).join('');
     history.replaceState(null, '', `?role=${role}&room=${ROOM}${Q.get('peer') ? '&peer=' + Q.get('peer') : ''}${BODY ? '&body=1' : ''}${keep}`);
     resize();
     if (role !== 'cam' && !ctx) { // sound lives on the screen; audio must be created inside the tap for iOS
@@ -814,6 +824,7 @@ async function start(chosen) {
       tapVoice.shape({ bright: 0.7, space: 0.6, shimmer: 0.1, pan: 0 });
     }
     if (role === 'cam') { $('outBtn').classList.add('hidden'); $('midiOut').classList.add('hidden'); }
+    if (PHONE && role === 'view') bodyCam = new BodyCam(bodyOpts);
     if (DEMO && BODY && role !== 'view') { bodyCam = new BodyCam(bodyOpts); setInterval(() => handleLocal(bodyCam.fromPoses(demoPoses(performance.now() / 1000), performance.now(), 16 / 9)), 33); }
     else if (DEMO && role !== 'view') setInterval(() => { const r = demoResult(performance.now() / 1000, W / H); processResults(r, W, H); if (role === 'cam') broadcast(r); }, 33);
     else if (role !== 'view') {

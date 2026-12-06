@@ -30,7 +30,7 @@ export const PROFILES = [
     visual: { hues: [200, 150], sat: 0.35, light: 0.6, speed: 0.15, stroke: 0.9, grain: 0.6, bg: [0.06, 0.07, 0.09] },
   },
   {
-    id: 'dvorak', look: 'fugue', name: 'Dvořák', kind: 'orchestra',
+    id: 'dvorak', look: 'oil', name: 'Dvořák', kind: 'orchestra',
     blurb: 'Bohemian warmth. Triads in thirds and sixths, horns and cellos underneath.',
     scales: [{ name: 'Pentatonic', steps: S.pentatonic }, { name: 'Major', steps: S.major }, { name: 'Minor', steps: S.minor }],
     base: 48, octaves: 3, root: 0,
@@ -41,7 +41,7 @@ export const PROFILES = [
     visual: { hues: [28, 350], sat: 0.8, light: 0.55, speed: 0.6, stroke: 0.5, grain: 0.3, bg: [0.10, 0.06, 0.05] },
   },
   {
-    id: 'part', look: 'field', name: 'Pärt', kind: 'orchestra',
+    id: 'part', look: 'ink', name: 'Pärt', kind: 'orchestra',
     blurb: 'Tintinnabuli: every melody note is shadowed by a bell tone from the tonic triad.',
     scales: [{ name: 'Aeolian', steps: S.minor }, { name: 'Dorian', steps: S.dorian }],
     base: 45, octaves: 3, root: 9,
@@ -76,7 +76,7 @@ export const PROFILES = [
   {
     // Arabic maqamat as played in Egypt. Bayati and Rast use quarter-tones (the .5 steps); the browser instruments play them
     // exactly, MIDI out rounds them to the nearest key. No chords: a drone on the tonic and fifth, as a takht would.
-    id: 'egypt', look: 'weave', name: 'Egyptian', kind: 'orchestra',
+    id: 'egypt', look: 'scratch', name: 'Egyptian', kind: 'orchestra',
     blurb: 'Maqam: Hijaz, Bayati, Rast. Oud and ney over a drone; wave your hand for an oud tremolo.',
     scales: [{ name: 'Hijaz', steps: [0, 1, 4, 5, 7, 8, 10] }, { name: 'Bayati', steps: [0, 1.5, 3, 5, 7, 8, 10] },
              { name: 'Rast', steps: [0, 2, 3.5, 5, 7, 9, 10.5] }, { name: 'Hijaz Kar', steps: [0, 1, 4, 5, 7, 8, 11] },
@@ -89,7 +89,7 @@ export const PROFILES = [
     visual: { hues: [38, 200], sat: 0.8, light: 0.55, speed: 0.5, stroke: 0.5, grain: 0.5, bg: [0.10, 0.07, 0.03] },
   },
   {
-    id: 'techno', look: 'signal', name: 'Techno', kind: 'techno',
+    id: 'techno', look: 'strobe', name: 'Techno', kind: 'techno',
     blurb: 'DJ hands. Height rides the filter, waving builds a riser, a fist drops it, beats set the tempo.',
     scales: [{ name: 'Minor', steps: S.minor }, { name: 'Phrygian', steps: S.phrygian }],
     base: 33, octaves: 2, root: 9, bpm: 128,
@@ -100,7 +100,7 @@ export const PROFILES = [
     visual: { hues: [300, 180], sat: 1, light: 0.55, speed: 2.0, stroke: 0.1, grain: 0.8, bg: [0.0, 0.0, 0.02] },
   },
   {
-    id: 'custom', look: 'weave', name: 'Custom', kind: 'orchestra',
+    id: 'custom', look: 'shadow', name: 'Custom', kind: 'orchestra',
     blurb: 'Yours. Edit this entry in profiles.js (or pass ?profile=<json>).',
     scales: [{ name: 'Major', steps: S.major }, { name: 'Chromatic', steps: S.chromatic }],
     base: 48, octaves: 3, root: 0,
