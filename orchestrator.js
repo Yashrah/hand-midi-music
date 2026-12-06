@@ -240,7 +240,7 @@ function hudDraw(g, W, H, f) {
 async function openCams(parts) {
   let nDemo = 0;
   const entries = [];
-  if (parts.every(p => p === 'demo' || p.startsWith('phone:'))) parts.forEach(p => entries.push(p === 'demo'
+  if (parts.every(p => p === 'demo' || p?.startsWith('phone:'))) parts.forEach(p => entries.push(p === 'demo'
     ? { label: `demo${nDemo++}`, demo: true } : { label: p, phone: p.slice(6), status: 'starting…' }));
   else {
     const perm = await navigator.mediaDevices.getUserMedia({ video: true }).catch(() => null);
