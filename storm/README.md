@@ -23,6 +23,7 @@ Static page, no build step: `python3 -m http.server 8001`, then
 | `res` | `1`, lowered by itself under 45 fps | share of that size actually drawn |
 | `grid` | `384x160` | simulation grid |
 | `len`, `wid`, `front` | `8`, `4`, `0,2` | room in metres and the phone's place, as in `phone/` |
+| `spin` | `0.03` | how fast the storm's bands turn: bands that pass a point per second at full storm; `0` holds them still |
 | `km` | `3` | how many km of sky the room's long side stands for; sets how long thunder takes |
 | `spk` | `4` | side of the speaker square in metres (assumed centred in the room, channels FL, FR, RL, RR, front = the phone's wall) |
 | `flipx`, `flipy` | off | mirror the picture if the screen is mounted the other way round |
@@ -48,6 +49,8 @@ tuned by eye; nothing here is calibrated against real storms.
 | Charge | **Invented layout, physical idea**: charging rate ∝ updraft × cloud water. The core keeps the negative charge and the positive is put in a ring around it. Real storms separate charge vertically. |
 | Lightning | **Physical model on an invented field**: potential from the charge (Poisson equation); when the field passes a threshold a channel grows by the dielectric breakdown model (Niemeyer, Pietronero, Wiesmann 1984), then neutralises the charge along it. All strikes are in-cloud or cloud-to-cloud; there are no ground strikes. |
 | Drawing | Not physical: cloud water → brightness and darkness, noise for texture. |
+| The rolling storm (bands) | **Invented, drawing only**: at full storm the sky is drawn as long curved bands wound round the middle of the cloud like a hurricane's rain bands, each with a dark smooth leading edge (after shelf and roll clouds) and a torn underside behind it. The bands turn slowly, so they sweep outward across the sky. The simulation has no rotation and no bands; it only decides how far the storm has come and where its middle is. |
+| Clear → cumulus → rolling storm → clear | **Invented, drawing only**: one number (`STAGE` in `main.js`) follows the simulated cloud and rain with a 12 s lag. Low: each person's cumulus in a blue sky. Rising: stretches of band appear near the clouds and the sky greys. Full: bands cover the sky. It runs back the same way when people stop. |
 
 People (`people.js`): a person is warmth and moisture at their floor position; walking speed and wrist speed set
 how much (`PEOPLE`). Arm movement adds wind and turbulence. Nothing special-cases two people: their clouds merge
