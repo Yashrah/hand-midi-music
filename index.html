@@ -95,6 +95,10 @@ const ROOM = (Q.get('room') || 'node').toLowerCase().replace(/[^a-z0-9-]/g, '') 
 const PHONE = (Q.get('phone') || '').toLowerCase().replace(/[^a-z0-9-]/g, '');
 if (PHONE && !role) role = 'view';
 const HUB_ID = `handmusic-${ROOM}-${PHONE || 'cam'}`;
+// One link per room surface: &panel=ceiling | circle1 | circle2. Each is its own screen fed by the same phone;
+// only the ceiling sounds (&sound=1 / &sound=0 overrides), so three screens do not play the piece three times.
+const PANEL = (Q.get('panel') || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const SILENT = Q.get('sound') != null ? Q.get('sound') === '0' : !!PANEL && PANEL !== 'ceiling';
 const linkFor = r => `${location.origin}${location.pathname}?role=${r}&room=${ROOM}`;
 const clamp01 = v => Math.max(0, Math.min(1, v));
 const lerp = (a, b, k) => a + (b - a) * k;
@@ -155,7 +159,7 @@ let ctx, master, analyser, wave, delayIn, reverbIn;
 function initAudio() {
   const AC = window.AudioContext || window.webkitAudioContext;
   ctx = new AC({ latencyHint: 'interactive' });
-  master = ctx.createGain(); master.gain.value = 0.8;
+  master = ctx.createGain(); master.gain.value = SILENT ? 0 : 0.8;
   const comp = ctx.createDynamicsCompressor();
   analyser = ctx.createAnalyser(); analyser.fftSize = 512;
   wave = new Uint8Array(analyser.fftSize);
@@ -703,7 +707,22 @@ function broadcast(res) {
 const configMsg = () => ({ t: 'c', s: soundIdx, c: scaleIdx, p: profIdx, k: lookIdx, y: styleIdx });
 function sendConfig() { for (const c of conns) if (c.open) c.send(configMsg()); }
 
+// Second route for the phone's frames: the phone page opened with &relay=1 also publishes them to public MQTT relays.
+// PeerJS's public server refuses busy shared networks (429), so listen there too and take whichever copy comes first.
+function initRelay() {
+  if (!PHONE || Q.get('relay') === '0' || initRelay.on) return;
+  initRelay.on = true;
+  const sc = document.createElement('script'); sc.src = 'https://unpkg.com/mqtt@5.17.0/dist/mqtt.min.js';
+  sc.onload = () => { for (const url of ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt']) {
+    const m = mqtt.connect(url, { reconnectPeriod: 2000, connectTimeout: 8000, keepalive: 20 });
+    m.on('connect', () => m.subscribe(`handmusic/${ROOM}/${PHONE}/b`)); m.on('error', () => {});
+    m.on('message', (topic, payload) => { let d; try { d = JSON.parse(payload.toString()); } catch (e) { return; }
+      if (!hub?.open) net.status = 'receiving through the relay'; onHubData(d); });
+  } };
+  document.head.appendChild(sc);
+}
 function initViewNet() {
+  initRelay();
   net.status = 'connecting…';
   peer = new Peer(peerOpts());
   peer.on('open', connectHub);
@@ -852,7 +871,7 @@ async function start(chosen) {
   btns.forEach(b => b.disabled = true);
   try {
     role = chosen;
-    const keep = ['phone', 'profile', 'look', 'mirror', 'zones', 'people', 'camera', 'model', 'groove'].filter(k => Q.get(k) != null).map(k => `&${k}=${Q.get(k)}`).join('');
+    const keep = ['panel', 'sound', 'relay', 'phone', 'profile', 'look', 'mirror', 'zones', 'people', 'camera', 'model', 'groove'].filter(k => Q.get(k) != null).map(k => `&${k}=${Q.get(k)}`).join('');
     history.replaceState(null, '', `?role=${role}&room=${ROOM}${Q.get('peer') ? '&peer=' + Q.get('peer') : ''}${BODY ? '&body=1' : ''}${keep}`);
     resize();
     if (role !== 'cam' && !ctx) { // sound lives on the screen; audio must be created inside the tap for iOS
