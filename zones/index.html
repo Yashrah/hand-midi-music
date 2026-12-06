@@ -140,7 +140,7 @@ async function start() {
       let n = 0; look = 1; hud = false;
       timers.push(setInterval(() => { const t = demoT0 + 1 + n * 2 + (n % 3) * 0.3; if (ctx.currentTime > t - 0.1) { n++; onEvent({ id: n, t, role: 2, zone: 0, inst: 'marimba', midi: 74, vel: 1, sus: 0, x: CONFIG.room.len / 2, y: CONFIG.room.wid / 2, bx: 0, by: 0.3 }); } }, 12));
     } else timers.push(setInterval(() => { if (ctx.state !== 'running') return; const now = ctx.currentTime; engine.update(people(now), now); engine.tick(now); }, 12));
-    timers.push(setInterval(() => send({ hb: 1, w: Date.now(), look, p: PANEL }), 500));
+    const beat = () => send({ hb: 1, w: Date.now(), look, p: PANEL }); beat(); timers.push(setInterval(beat, 500));   // once at once, so a circle that sounds hands over before the first note
   }
   $('start').classList.add('hidden');
   requestAnimationFrame(frame);
