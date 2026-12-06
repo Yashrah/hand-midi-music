@@ -8,6 +8,7 @@ import { Orchestra } from './orchestrate.js';
 import { Crowd } from './crowd.js';
 import { loadTrack, StemMixer, envAt } from './stems.js';
 import { createRoomView } from './roomview.js';
+import { createPaintView, lookFor } from './paintview.js';
 import { openCamera, nextCamera } from './bodycam.js';
 
 const MP_VER = '0.10.14', MP_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}`;
@@ -113,7 +114,9 @@ function initViewNet(onPkt) { loadPeerJS().then(() => {
 async function boot() {
   track = await loadTrack(Q.get('track') || 'builtin');
   if (!TAKE) orch = new Orchestra(track.stems);
-  rv = createRoomView($('gl'), { surface: SURFACE, rot: +Q.get('rot') || 0, mirror: Q.get('mirror') === '1', res: +Q.get('res') || 1 });
+  // the picture: a paint look matched to the track (&look=stream|watercolor|fire|ink|oil|scratch|shadow|strobe, L steps through them); &look=aurora is the first shader
+  const vo = { surface: SURFACE, rot: +Q.get('rot') || 0, mirror: Q.get('mirror') === '1', res: +Q.get('res') || 1 };
+  rv = Q.get('look') === 'aurora' ? createRoomView($('gl'), vo) : createPaintView($('gl'), { ...vo, look: Q.get('look') || lookFor(track) });
   if (AUDIO) {
     ctx = new AudioContext();
     mixer = new StemMixer(ctx, track, { speakers: Q.get('speakers') === '4' ? 4 : 'auto' });
@@ -385,6 +388,7 @@ document.addEventListener('keydown', async e => {
   else if (e.key === 'r' || e.key === 'R') toggleRec();
   else if (e.key === 'h' || e.key === 'H') { hid = !hid; $('hud').style.display = hid ? 'none' : 'block'; }
   else if ((e.key === 'c' || e.key === 'C') && !DEMO && cams.length === 1 && cams[0].video) nextCamera(cams[0].video, { body: true });
+  else if (e.key === 'l' || e.key === 'L') rv.nextLook?.();
   else if (e.key === '0') orch?.setAll(0);
   else if (e.key === '1') orch?.setAll(1);
 });
