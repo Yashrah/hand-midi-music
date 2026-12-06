@@ -28,6 +28,7 @@ function eyeFor(face, aspect) {      // grid position (0..1); the drawing measur
 const MANUAL = Q.get('manual') === '1';        // no clock of its own: __storm.step(dt) advances it (used to record at a fixed rate)
 const SKY_KM = num('km', 3);                   // the room's long side stands for this many km of sky (sets the thunder delay)
 const SPK = num('spk', 4);                     // side of the speaker square, metres
+const SPIN = num('spin', 0.03);                // bands per second that sweep past a point at full storm (0 = they stand still)
 
 const wrap = document.getElementById('wrap'), cv = document.getElementById('gl'), bolts = document.getElementById('bolts'), hud = document.getElementById('hud');
 const b2 = bolts.getContext('2d');
@@ -72,6 +73,8 @@ addEventListener('pointerdown', startAudio); addEventListener('keydown', startAu
 // ---- lightning ----
 const live = [];           // strikes still on screen
 let strikes = 0, intensity = 0, cover = 0, simT = 0;
+const STAGE = { cloud: 18, rain: 12, upS: 12, downS: 12 };   // cloud and rain (grid averages) that count as a full storm; seconds to follow up and down
+const swirl = [0.5, 0.5, 0];   // the banded storm: its middle (grid 0..1, follows the cloud slowly) and how far the bands have turned (drawing only)
 function addStrike(s, own) {
   s.born = simT; live.push(s); strikes++;
   if (live.length > 4) live.shift();
@@ -87,9 +90,9 @@ if (chan && !LEADS) chan.onmessage = e => { if (e.data?.type === 'lightning' && 
 
 function regions(probe) {
   const cols = 4, rows = 2, rain = new Array(cols * rows).fill(0), wind = new Array(cols * rows).fill(0), { pw, ph } = storm;
-  let cloud = 0, rr = 0;
+  let cloud = 0, rr = 0, mx = 0, my = 0;
   for (let y = 0; y < ph; y++) for (let x = 0; x < pw; x++) { const i = (y * pw + x) * 4, r = (y * rows / ph | 0) * cols + (x * cols / pw | 0);
-    rain[r] += probe[i + 1]; wind[r] += probe[i + 2]; cloud += probe[i + 3]; rr += probe[i + 1]; }
+    rain[r] += probe[i + 1]; wind[r] += probe[i + 2]; cloud += probe[i + 3]; rr += probe[i + 1]; mx += probe[i + 3] * (x + .5) / pw; my += probe[i + 3] * (y + .5) / ph; }
   const n = pw * ph / (cols * rows);
   // rain: 1 ≈ the heaviest the model produces over a whole region; wind: cells per second / 12
   for (let r = 0; r < rain.length; r++) { rain[r] = clamp(rain[r] / n / 0.25); wind[r] = clamp(wind[r] / n / 12); }
@@ -97,7 +100,7 @@ function regions(probe) {
     for (let r = 0; r < rain.length; r++) { const cx = ((r % cols) + 0.5) / cols * room.len, cy = ((r / cols | 0) + 0.5) / rows * room.wid, w = Math.exp(-((cx - s.x) ** 2 + (cy - s.y) ** 2) / 4); a += w * rain[r]; b += w * wind[r]; ws += w; }
     return { rain: a / ws, wind: b / ws }; });
   const recent = live.filter(s => simT - s.born < 3).length;
-  return { regions: { cols, rows, rain, wind }, speakers: spk, cloud: cloud / (pw * ph), rain: rr / (pw * ph), intensity: clamp(2.5 * cloud / (pw * ph) + 6 * rr / (pw * ph) + 0.12 * recent) };
+  return { regions: { cols, rows, rain, wind }, speakers: spk, middle: cloud > 1 ? [mx / cloud, my / cloud] : null, cloud: cloud / (pw * ph), rain: rr / (pw * ph), intensity: clamp(2.5 * cloud / (pw * ph) + 6 * rr / (pw * ph) + 0.12 * recent) };
 }
 
 // ---- drawing ----
@@ -157,14 +160,19 @@ function step(dt) {
     lastState = regions(probe); intensity = lastState.intensity;
     if (LEADS && (stateIn -= 1 / 15) <= 0) { stateIn = 0.1; emit({ type: 'state', t: simT, intensity, people: people.length, ...lastState }); audio?.set(lastState.speakers); }
   }
-  cover += (clamp(lastState ? lastState.cloud * 9 + lastState.rain * 6 : 0) - cover) * Math.min(1, dt / 1.5);
+  // how far the sky has come from clear (0) through scattered cumulus to the rolling banded storm (1). Drawing only.
+  // It follows the simulated cloud and rain slowly, so the sky passes through every stage on the way up and on the way back.
+  const want = clamp(lastState ? lastState.cloud * STAGE.cloud + lastState.rain * STAGE.rain : 0);
+  cover += (want - cover) * Math.min(1, dt / (want > cover ? STAGE.upS : STAGE.downS));
+  const mid = lastState?.middle || [0.5, 0.5], kS = Math.min(1, dt / 12);
+  swirl[0] += (mid[0] - swirl[0]) * kS; swirl[1] += (mid[1] - swirl[1]) * kS; swirl[2] += dt * SPIN * (0.35 + cover);
   // which part of the sky this surface shows
   const me = people[CIRCLE] || people[0];
   cam = view === 'own' && me ? { centre: [cam.centre[0] + (me.x - cam.centre[0]) * Math.min(1, dt * 3), cam.centre[1] + (me.y - cam.centre[1]) * Math.min(1, dt * 3)], zoom: CIRCLE >= 0 ? 0.55 : 0.4 }
     : { centre: [0.5, 0.5], zoom: CIRCLE >= 0 ? 1 : 1 };
   resize();
   const flashes = live.map(s => { const a = simT - s.born; return { x: s.start.x, y: s.start.y, v: a > 0.6 ? 0 : (0.4 + s.energy) * Math.exp(-a * 7) * (0.6 + 0.4 * Math.sin(a * 70)) }; });
-  storm.draw(W, H, { mode: view === 'radar' ? 1 : view === 'ground' ? 2 : view === 'window' ? 3 : 0, round: CIRCLE >= 0, centre: cam.centre, zoom: cam.zoom, cover, flashes, eye: eyeFor(FACE, storm.nx / storm.ny), face: FACE });
+  storm.draw(W, H, { mode: view === 'radar' ? 1 : view === 'ground' ? 2 : view === 'window' ? 3 : 0, round: CIRCLE >= 0, centre: cam.centre, zoom: cam.zoom, cover, flashes, eye: eyeFor(FACE, storm.nx / storm.ny), face: FACE, swirl });
   if (view === 'window') b2.clearRect(0, 0, bolts.width, bolts.height); else drawBolts();   // the window view draws its own strikes, seen from the side
 }
 function frame(now) {
@@ -188,5 +196,5 @@ function showHud() {
       `keys: 0-6 people · Q stand · W walk · E wave · R mix · V view · H hide`;
   }
 }
-window.__storm = { storm, lightning, P, L, crowd, tracker, step, showHud, state: () => ({ simT, intensity, strikes, fps, people, eMax: lightning.eMax, last: lastState }) };
+window.__storm = { storm, lightning, P, L, crowd, tracker, step, showHud, state: () => ({ simT, intensity, cover, strikes, fps, people, eMax: lightning.eMax, last: lastState }) };
 if (!MANUAL) requestAnimationFrame(frame);
