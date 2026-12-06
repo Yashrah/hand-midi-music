@@ -228,7 +228,7 @@ if (role === 'view') { // a silent screen: follows the sound page (same browser,
   loading.then(() => { document.getElementById('startMsg').textContent = 'Click to start the sound'; if (Q.get('autostart') === '1') begin(); });
   async function begin() { if (duet) return; await loading; await ctx.resume();
     sp = new Speakers(ctx, { want: num('speakers', 0), order: (Q.get('order') || '0,1,2,3').split(',').map(Number), reverb: num('reverb', 0.3) });
-    sp.master.gain.value *= 0.38; duet = new Duet(ctx, bank, sp); startEl.classList.add('hide'); }
+    sp.master.gain.value *= 0.24; duet = new Duet(ctx, bank, sp); startEl.classList.add('hide'); }
   startEl.addEventListener('click', begin);
   const move = (i, h) => { if (!duet) return; hand[i].on = true; hand[i].at = performance.now(); hand[i].h = clamp01(h); hand[i].e = 1; }; // not before the start click
   addEventListener('pointermove', e => move(e.clientX < innerWidth / 2 ? 0 : 1, 1 - e.clientY / innerHeight)); // left half plays the left person
