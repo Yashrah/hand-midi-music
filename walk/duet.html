@@ -241,7 +241,8 @@ if (role === 'view') { // a silent screen: follows the sound page (same browser,
   let lastNow = performance.now();
   setInterval(() => {
     const now = performance.now(), dt = (now - lastNow) / 1000; lastNow = now; if (!duet) return;
-    const d = demo(duet.pos() + 0.5, duet.m0); // a step is scheduled about 0.3 of a step early; give it that step's gesture, not the one before phase = duet.storm >= 0 ? 'the storm' : duet.gone >= 0 ? 'cut: one leaves' : d.phase;
+    // a step is scheduled about 0.3 of a step early; give it that step's gesture, not the one before
+    const d = demo(duet.pos() + 0.5, duet.m0); phase = duet.storm >= 0 ? 'the storm' : duet.gone >= 0 ? 'cut: one leaves' : d.phase;
     const P = d.P.map((v, i) => {
       if (cams) { const c = cams[i].get(now); return c ? { h: c.h, hL: c.hL, hR: c.hR, e: c.e } : { h: 0.3, hL: 0.3, hR: 0.3, e: 0 }; }
       if (hand[i].on && now - hand[i].at > 8000) hand[i].on = false; // left alone for 8 s: the stand-in comes back
