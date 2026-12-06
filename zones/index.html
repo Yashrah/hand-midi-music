@@ -133,7 +133,7 @@ async function start() {
     for (const ev of ['keydown', 'pointerdown']) addEventListener(ev, () => ctx.state === 'suspended' && ctx.resume(), true);
   }
   if (hub) {   // still: a circle may have handed over to the ceiling while its instruments loaded
-    clock = () => sound.now();
+    clock = () => sound.now(); events.length = 0; byId.clear();   // notes heard from another screen while this one waited on Start were timed on the old clock
     engine = new Engine(CONFIG, onEvent);
     demoT0 = ctx.currentTime;
     if (Q.get('synctest') === '1') {   // one loud note every 2 s and nothing else, to measure picture against sound on a recording
