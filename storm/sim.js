@@ -176,7 +176,7 @@ void main(){
     // The cloud base is a flat layer HC above the eye, so a ray going up at angle el meets it HC / tan(el) away; the ground is HG below.
     const float HC = .35, HG = .07, FAR = 5.;
     vec2 w = uv - .5; w.x *= res.x / res.y;
-    float storm = cover, az = face + w.x * 1.6, el = (w.y + .14) * 1.05;
+    float storm = cover, az = face + w.x * 2.0, el = (w.y + .14) * 1.05;
     vec2 dir = vec2(cos(az), sin(az)), eyeA = vec2(eye.x * aspect, eye.y);
     float ridge1 = .035 + .06 * fbmN(vec2(az * 2.2, 3.), 4), ridge2 = .012 + .035 * fbmN(vec2(az * 5. + 9., 7.), 5) + .006 * noise(vec2(az * 90., 1.));
     float dist; vec3 c; vec2 at;
@@ -233,8 +233,10 @@ void main(){
       float glow = exp(-abs(da + jag) * 22.) * step(bot, el) * smoothstep(top + .15, top - .05, el);
       c += flash[i].z * (vec3(1.) * line * 4. + vec3(.55, .62, 1.) * glow * .9 + vec3(.5, .55, .7) * .22 * (.4 + shaft));
     }
-    // rain on this side of the glass when it rains where the eye stands
-    float here = texture(uThermo, clamp(eye, 0., 1.)).w, wind = texture(uVel, clamp(eye, 0., 1.)).x * .02;
+    // rain on this side of the glass when it rains over the nearest part of the room (the eye itself stands outside the grid)
+    vec2 nearP = clamp(eye, vec2(.2 / aspect, .2), vec2(1. - .2 / aspect, .8));
+    float here = 0.; for (int i = 0; i < 4; i++){ float a = 1.5708 * float(i); here += .25 * texture(uThermo, nearP + .08 * vec2(cos(a) / aspect, sin(a))).w; }
+    float wind = texture(uVel, nearP).x * .02;
     vec2 rg = vec2((w.x + w.y * clamp(wind, -.4, .4)) * 70., w.y * 5. + time * 7.), rc = floor(rg), rf = fract(rg);
     float drop = step(.7, hash(rc)) * smoothstep(.1, 0., abs(rf.x - .2 - .6 * hash(rc + 7.))) * smoothstep(0., .3, rf.y) * smoothstep(1., .5, rf.y);
     c += drop * smoothstep(.03, .3, here) * .12 * vec3(.8, .86, .95);
