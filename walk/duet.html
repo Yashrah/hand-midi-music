@@ -46,7 +46,7 @@ class Duet {
   constructor(ctx, bank, sp) {
     Object.assign(this, { ctx, bank, sp });
     this.side = OUT.map(o => { const g = ctx.createGain(); o.forEach(i => g.connect(sp.in[i])); return g; });
-    this.who = [0, 1]; this.vis = [1, 1]; this.storm = -1; this.gone = -1; this.back = 0; this.leaver = 1; this.cuts = []; this.move = 1; this.m0 = 0;
+    this.who = [0, 1]; this.cast = 1; this.vis = [1, 1]; this.storm = -1; this.gone = -1; this.back = 0; this.leaver = 1; this.cuts = []; this.move = 1; this.m0 = 0;
     this.mid = ctx.createGain(); sp.in.forEach(n => this.mid.connect(n));
     this.rel = 0; this.pulses = []; this.knots = []; this.meetings = 0; this.next = 0; this.last = [null, null];
     this.t0 = ctx.currentTime + 0.25; this.at = performance.now();
@@ -67,7 +67,7 @@ class Duet {
     const s = n % STEPS, storm = this.storm >= 0 ? n - this.storm : -1, bar = storm >= 0 ? [1, 2, 3, 3][Math.min(3, storm >> 3)] : s >> 3, root = CHORDS[bar][0];
     if (storm < 0 && this.gone < 0 && this.rel > 0.9 && s === 0) { this.storm = n; return this.step(n, t); }
     if (storm >= STORM) return this.sever(n, t);
-    if (this.gone >= 0 && n >= this.back) { this.who[this.gone] = [0, 1, 2, 3].find(c => !this.who.includes(c) && c !== this.left); this.gone = -1; this.move++; this.m0 = n; }
+    if (this.gone >= 0 && n >= this.back) { do this.cast = (this.cast + 1) % CAST.length; while (this.who.includes(this.cast)); this.who[this.gone] = this.cast; this.gone = -1; this.move++; this.m0 = n; }
     if (storm >= 0) { const k = storm / STORM, l = ladder(bar, [69, 84]); // the storm: low strings on every step, horns, violins climbing
       this.note('cello', 36 + root % 12 + (root < 2 ? 12 : 0) - (storm % 2 ? 0 : 0), 0.5 + 0.5 * k, t, this.mid, 0.9);
       this.note('string_ensemble_1', l[Math.min(l.length - 1, storm >> 2) % l.length], 0.3 + 0.6 * k, t, this.mid, 0.9);
@@ -102,7 +102,7 @@ class Duet {
     this.note('cello', 38, 1, t, this.mid, 6); for (const m of [50, 57, 62]) this.note('french_horn', m, 0.9, t, this.mid, 3);
     ladder(0, [57, 86]).reverse().forEach((m, i) => this.bank.play('orchestral_harp', m, 0.8, t + i * 0.05, this.mid, false));
     this.cuts = this.knots.map(k => ({ ...k, t: n })); this.knots = []; this.pulses = []; this.rel = 0; this.storm = -1;
-    this.gone = this.leaver; this.left = this.who[this.gone]; this.leaver = 1 - this.leaver; this.back = n + GAP;
+    this.gone = this.leaver; this.leaver = 1 - this.leaver; this.back = n + GAP;
   }
   chord(k, vel, t) {
     const fit = m => { while (m > 81) m -= 12; while (m < 57) m += 12; return m; };
