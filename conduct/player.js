@@ -208,7 +208,7 @@ export class Player {
   root() {
     const S = this.score, b = this.bar, lo = S.bars[b], hi = S.bars[b + 1] ?? S.beats;
     if (this._rb === b) return this._root;
-    let m = 999; for (const n of S.notes) { if (n[0] >= hi) break; if (n[0] + n[1] > lo && n[2] < m) m = n[2]; }
+    let m = 999; for (const n of S.notes) { if (n[0] >= hi) break; if (n[2] && n[0] + n[1] > lo && n[2] < m) m = n[2]; }   // unpitched percussion has no note
     let r = m === 999 ? 43 : m; while (r < 41) r += 12; while (r > 52) r -= 12;
     this._rb = b; this._root = r; return r;
   }
