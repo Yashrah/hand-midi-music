@@ -1,0 +1,4 @@
+{"name": "mrt-house", "bpm": 140, "stems": [
+  {"id": "orchestra", "file": "synths.mp3", "bearing": 0, "hue": 45},
+  {"id": "bass", "file": "bass.mp3", "bearing": 120, "hue": 285},
+  {"id": "percussion", "file": "drums.mp3", "bearing": 240, "hue": 15}]}

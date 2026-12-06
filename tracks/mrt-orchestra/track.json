@@ -1,0 +1,1 @@
+{"name": "mrt-orchestra", "bpm": 120, "stems": [{"id": "orchestra", "file": "synths.mp3", "bearing": 0, "hue": 45}, {"id": "choir", "file": "vocals.mp3", "bearing": 90, "hue": 200}, {"id": "bass", "file": "bass.mp3", "bearing": 180, "hue": 285}, {"id": "percussion", "file": "drums.mp3", "bearing": 270, "hue": 15}]}

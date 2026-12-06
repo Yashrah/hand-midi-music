@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Orchestrator</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #eee; overflow: hidden;
+    font-family: -apple-system, system-ui, sans-serif; touch-action: none; user-select: none; -webkit-user-select: none; }
+  canvas#gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  canvas#hud { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  video { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  #start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 16px; text-align: center; padding: 24px; z-index: 5; background: radial-gradient(circle at 50% 45%, #1b2440 0, #000 70%); }
+  #start h1 { margin: 0; font-size: 26px; font-weight: 600; }
+  #start p { margin: 0; max-width: 300px; line-height: 1.5; font-size: 14px; color: #aab; }
+  .go { font: 600 15px system-ui, sans-serif; padding: 12px 26px; color: #fff; background: rgba(255,255,255,.14);
+    border: 1px solid rgba(255,255,255,.4); border-radius: 999px; cursor: pointer; }
+  #msg { min-height: 1.4em; font-size: 13px; color: #ccd; }
+  #hint { position: fixed; bottom: 18px; left: 0; right: 0; text-align: center; font: 13px system-ui; color: #ffd; opacity: .85; pointer-events: none; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<video id="video" playsinline muted autoplay></video>
+<canvas id="gl"></canvas>
+<canvas id="hud"></canvas>
+<div id="start">
+  <h1>Orchestrator</h1>
+  <p>Stand in the middle. Face a stem to select it, raise your arms to bring it in, open them to brighten it. Both arms up: tutti.</p>
+  <button class="go" id="go">Start</button>
+  <div id="msg"></div>
+  <p id="room"></p>
+</div>
+<div id="hint" class="hidden">click for sound</div>
+<script type="module" src="orchestrator.js"></script>
+</body>
+</html>

@@ -34,3 +34,15 @@ it is pure, with no DOM, so `node tests/body.test.mjs` covers it. `bodycam.js` i
 pose model, viewfinder. Without a camera: `?role=solo&body=1&demo=1`.
 `groove.js` is the beat that movement earns (`FEEL`: tempo and patterns per mode); `node tests/groove.test.mjs`.
 
+## Orchestrator
+
+A second page, `orchestrator.html`: one conductor steers a self-playing stem track. `?role=solo|cam|view`,
+`&surface=ceiling|circle1|circle2`, `&demo=1` (no camera), `&take=<url>`, `&room=`, `&audio=`, `&track=`,
+`&rot=&mirror=&res=&peer=`. Try `http://localhost:8001/orchestrator.html?role=solo&demo=1`.
+- `orient.js` — pose → facing/arms (`ORIENT` thresholds; `figure3d`/`demoFigure` are the synthetic conductor).
+- `orchestrate.js` — features → per-stem level/brightness (`CONDUCT` thresholds; soft takeover, drop-vs-fade, tutti).
+- `stems.js` — `loadTrack` (builtin render or `tracks/<name>/`) and `StemMixer` (stereo/quad panning).
+- `roomview.js` — one WebGL shader for all surfaces; strictly clock-free (time is an argument) so takes render offline.
+- `orchestrator.js` — the shell: hub clock, BroadcastChannel + PeerJS transport (`orchestra-<room>-hub`), HUD, take recording.
+Tests: `node tests/orient.test.mjs && node tests/orchestrate.test.mjs`; headless check `node tools/orch-check.mjs`.
+
