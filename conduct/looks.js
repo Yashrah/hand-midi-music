@@ -5,8 +5,8 @@
 
 export const LOOKS = ['materials', 'light', 'ink', 'geometry'];
 const TAU = Math.PI * 2;
-const KIND = { timpani: 'strike', orchestral_harp: 'pluck', pizzicato_strings: 'pluck', church_organ: 'breath' };
-const kindOf = ev => KIND[ev.inst] || ['bow', 'breath', 'brass', 'strike'][ev.sec];
+const KIND = { timpani: 'strike', snare: 'strike', bass_drum: 'strike', cymbal: 'strike', tam_tam: 'strike', orchestral_harp: 'pluck', church_organ: 'breath' };
+const kindOf = ev => KIND[ev.inst] || (ev.sec === 0 && ev.flags & 40 ? 'pluck' : ['bow', 'breath', 'brass', 'strike'][ev.sec]);
 const HUE = [205, 140, 38, 4];
 const INK = ['#16181d', '#1d3557', '#6b3a12', '#a3201a'];
 const rnd = s => { const x = Math.sin(s * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };

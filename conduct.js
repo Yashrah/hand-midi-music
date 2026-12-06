@@ -70,7 +70,7 @@ async function startHub() {
   $('go').disabled = true;
   ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
   score = await loadScore('conduct/mars.json');
-  player = new Player(ctx, score, { speakers: Q.get('speakers') === '2' ? 2 : 'auto', silent: !AUDIO });
+  player = new Player(ctx, score, { speakers: Q.get('speakers') === '2' ? 2 : 'auto', silent: !AUDIO, samples: Q.get('samples') === 'fluid' ? 'fluid' : 'vsco' });
   if (!AUDIO) ctx.suspend();
   await player.loadSamples((a, b) => { $('msg').textContent = `loading instruments ${a}/${b}`; });
   player.seek(START_BAR);
@@ -121,7 +121,7 @@ function frame() {
     `tempo     ${String(Math.round(s.bpm)).padStart(3)} bpm (written ${Math.round(score.bpmAt(player.beat))})${g.bpm ? `   your beat ${Math.round(g.bpm)}` : ''}\n` +
     `loudness  ${bar10(g.size)}  gesture size\n` + `attack    ${bar10(g.sharp)}  smooth .. sharp\n` +
     SECTIONS.map((x, i) => `${i === sel ? '>' : ' '} ${x.id.padEnd(9)} ${bar10(lv[i])}`).join('\n') +
-    `\nlook ${look + 1} ${LOOKS[look]}   ${player.quad ? '4 speakers' : 'stereo'}${DEMO ? '   demo conductor' : MOUSE ? '   mouse is the baton' : ''}   keys 1-4 look, arrows bar, H hide`;
+    `\nlook ${look + 1} ${LOOKS[look]}   ${player.quad ? '4 speakers' : 'stereo'}   samples ${player.samples}${DEMO ? '   demo conductor' : MOUSE ? '   mouse is the baton' : ''}   keys 1-4 look, arrows bar, H hide`;
   requestAnimationFrame(frame);
 }
 const bar10 = v => '#'.repeat(Math.round(clamp01(v) * 10)).padEnd(10, '.');

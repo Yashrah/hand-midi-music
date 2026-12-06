@@ -5,13 +5,19 @@ import json, os, urllib.request, concurrent.futures as cf
 BASE = 'https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM'
 FLAT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B']
 d = json.load(open('conduct/mars.json'))
-jobs, manifest = [], {}
+# score instrument -> FluidR3_GM instruments that can play it (the string articulations are separate GM instruments)
+GM = {'violins': ['string_ensemble_1', 'tremolo_strings', 'pizzicato_strings'], 'violas': ['string_ensemble_1', 'tremolo_strings', 'pizzicato_strings'],
+      'cellos': ['cello', 'tremolo_strings', 'pizzicato_strings'], 'basses': ['contrabass', 'pizzicato_strings'], 'horns': ['french_horn'],
+      'trumpets': ['trumpet'], 'trombones': ['trombone'], 'tuba': ['tuba'], 'snare': [], 'cymbal': [], 'bass_drum': [], 'tam_tam': []}
+jobs, manifest, span = [], {}, {}
 for k, name in enumerate(d['instruments']):
     ms = [n[2] for n in d['notes'] if n[3] == k]
-    lo, hi = max(21, min(ms) - 1), min(108, max(ms) + 1)
-    keys = list(range(lo, hi + 1, 3))
-    manifest[name] = keys
-    for m in keys: jobs.append((name, m))
+    for gm in GM.get(name, [name]):
+        lo, hi = span.get(gm, (999, 0)); span[gm] = (min(lo, min(ms)), max(hi, max(ms)))
+for gm, (lo, hi) in span.items():
+    keys = list(range(max(21, lo - 1), min(108, hi + 1) + 1, 3))
+    manifest[gm] = keys
+    for m in keys: jobs.append((gm, m))
 def get(j):
     name, m = j
     fn = f'{FLAT[m % 12]}{m // 12 - 1}.mp3'

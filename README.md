@@ -195,7 +195,7 @@ rhythm, very quietly, on the bass note of the bar it stopped in; it moves forwar
 | Beats faster or slower | tempo, 0.55x to 1.4x of the written tempo, eased over about 0.7 s |
 | Makes larger gestures | loudness and brightness of the whole orchestra |
 | Moves sharply or smoothly | note length and attack (staccato and tenuto marks in the score are kept) |
-| Turns to a corner and raises or lowers the arms | that section's level (strings front left, woodwinds front right, brass rear right, timpani/harps/organ rear left) |
+| Turns to a corner and raises or lowers the arms | that section's level (strings front left, woodwinds front right, brass rear right, percussion/harps/organ rear left) |
 | Holds both arms overhead | every section to full |
 
 Fixed: the notes, the orchestration and the written dynamics the gestures scale.
@@ -213,11 +213,16 @@ Fixed: the notes, the orchestration and the written dynamics the gestures scale.
 - Sound: one section per speaker (FL FR RL RR) when the output has four channels, otherwise stereo.
 - Files: `conduct/gesture.js` (beat, size, sharpness from pose; the demo conductor), `conduct/player.js`
   (playhead, tempo, the waiting rhythm, samples, speakers), `conduct/looks.js` (the four looks),
-  `conduct/mars.json` (the notes), `conduct/sf/` (samples). Test: `node tests/conduct.test.mjs`.
-- Rebuild the notes from MusicXML: `python3 tools/score2json.py mars.musicxml conduct/mars.json`, then
-  `python3 tools/fetch-soundfont.py`.
+  `conduct/mars.json` (the notes), `conduct/sf/` and `conduct/vsco/` (samples). Test: `node tests/conduct.test.mjs`.
+- `&samples=fluid` plays everything pitched through FluidR3_GM (no snare, cymbal, bass drum or tam-tam), to
+  compare with the default: VSCO-2 CE for strings, brass and percussion, FluidR3_GM for the rest.
+- Rebuild the notes from the OpenScore MusicXML of the whole suite (Mars is its first 185 bars):
+  `python3 tools/score2json.py planets.musicxml conduct/mars.json 185`, then `python3 tools/fetch-soundfont.py`
+  (FluidR3 notes into `conduct/sf/`) and `python3 tools/build-samples.py /path/to/VSCO-2-CE` (`conduct/vsco/`).
 
 Credits: Gustav Holst, "Mars, the Bringer of War" from The Planets (composed 1914-16, published 1921).
 Score: OpenScore edition transcribed by Frank Luna, Mark Pearse and Douglas Robb, marked CC0
-(https://musescore.com/openscore/scores/5271023); it has no unpitched percussion (snare, cymbals, bass drum,
-gong). Samples: FluidR3_GM by Frank Wen (MIT) via https://github.com/gleitz/midi-js-soundfonts.
+(https://musescore.com/openscore/scores/5271023), taken from the COMREF dataset's copy of that file.
+Samples: VSCO-2 Community Edition by Versilian Studios (Sam Gossner, Simon Dalzell), CC0,
+https://github.com/sgossner/VSCO-2-CE (strings, brass, snare, bass drum, cymbal, tam-tam); FluidR3_GM by
+Frank Wen (MIT) via https://github.com/gleitz/midi-js-soundfonts (woodwinds, timpani, harps, organ).
