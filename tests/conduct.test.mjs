@@ -22,4 +22,8 @@ assert(Math.abs(at(18).bpm - 110) < 15, `beat is read: ${at(18).bpm}`);
 assert(Math.abs(at(52).bpm - 144) < 15, `beat is read: ${at(52).bpm}`);
 assert(at(52).r > at(8).r, 'tempo follows');
 for (const t of [8, 18, 26, 35, 43, 52, 60]) console.log(t, Object.fromEntries(['moving', 'bpm', 'size', 'sharp', 'energy', 'yaw', 'lift', 'r'].map(k => [k, typeof at(t)[k] === 'number' ? +at(t)[k].toFixed(2) : at(t)[k]])));
+// turning on the spot with still arms is not conducting
+{ const b2 = new Baton(); let moved = false;
+  for (let t = 0; t < 4; t += 1 / 30) { const p = figure3d({ yaw: t * 90, lElev: 10, rElev: 10, lAz: 35, rAz: 35 }); moved ||= b2.update(p.worldLandmarks, t * 1000).moving; }
+  assert(!moved, 'a turn alone does not start the piece'); }
 console.log('conduct ok');

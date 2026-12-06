@@ -32,14 +32,16 @@ export class Baton {
     this.last = nowMs;
     const mid = { x: (world[11].x + world[12].x) / 2, y: (world[11].y + world[12].y) / 2, z: (world[11].z + world[12].z) / 2 };
     let top = 0;
+    const sx = world[11].x - world[12].x, sz = world[11].z - world[12].z, sl = Math.hypot(sx, sz) || 1, ax = sx / sl, az = sz / sl;
     out.hands = [];
     [15, 16].forEach((wi, k) => {
-      const H = this.h[k], w = world[wi], p = { x: w.x - mid.x, y: w.y - mid.y, z: w.z - mid.z };
+      // in the body's own frame (x along the shoulders, z out in front), so turning on the spot is not arm movement
+      const H = this.h[k], w = world[wi], dx = w.x - mid.x, dz = w.z - mid.z, p = { x: dx * ax + dz * az, y: w.y - mid.y, z: dz * ax - dx * az };
       out.hands.push(p);
       if ((w.visibility ?? 1) < 0.4) { H.p = null; H.sp *= 0.8; return; }
       if (H.p) {
         const a = ease(dt, 0.05);
-        for (const ax of ['x', 'y', 'z']) H.v[ax] += ((p[ax] - H.p[ax]) / dt - H.v[ax]) * a;
+        for (const q of ['x', 'y', 'z']) H.v[q] += ((p[q] - H.p[q]) / dt - H.v[q]) * a;
         H.sp = Math.hypot(H.v.x, H.v.y, H.v.z);
       }
       H.p = p;

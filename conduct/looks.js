@@ -52,7 +52,7 @@ export class Stage {
   hands() {
     const s = this.S; if (this.panel !== 'ceiling' || this.sections || !s.hands) return null;
     const W = this.cv.width, H = this.cv.height, k = H * 0.42, b = -(s.yaw || 0) * Math.PI / 180;
-    return s.hands.map(h => { const x = h.x, y = -0.35 + h.y * 0.9; return { x: W / 2 + (x * Math.cos(b) - y * Math.sin(b)) * k, y: H / 2 + (x * Math.sin(b) + y * Math.cos(b)) * k, lift: -h.y }; });
+    return s.hands.map(h => { const x = h.x, y = -0.2 + h.y * 0.9; return { x: W / 2 + (x * Math.cos(b) - y * Math.sin(b)) * k, y: H / 2 + (x * Math.sin(b) + y * Math.cos(b)) * k, lift: -h.y }; });
   }
 
   // ---- 0: physical materials ----
