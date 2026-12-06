@@ -31,7 +31,7 @@ export class Engine {
   }
   start() {
     this.t0 = this.ctx.currentTime + 0.25; this.started = true;
-    this.bank.play(DRONE.inst, DRONE.note, 1, this.t0, this.droneG, true);
+    this.drone = this.bank.play(DRONE.inst, DRONE.note, 1, this.t0, this.droneG, true);
   }
   pos() { return this.started ? Math.max(0, (this.ctx.currentTime - this.t0) / STEP_S) : 0; } // in steps, fractional
   // v: { x, y, h (0..1 hand height), hL, hR, e (0..1 movement) }, simDt: seconds of visitor time since last call
@@ -64,6 +64,8 @@ export class Engine {
   }
   step(n, t) {
     const s = n % STEPS, bar = s >> 3, v = this.v;
+    if (this.bank.real && n > 0 && n % 12 === 0) { // an unlooped recording ends, so the held note is bowed again, overlapping
+      this.bank.release(this.drone, t, 0.5); this.drone = this.bank.play(DRONE.inst, DRONE.note, 1, t, this.droneG, true); }
     for (const c of this.corners) {
       const f = c.fam, lad = ladder(bar, f.range);
       let e = null;

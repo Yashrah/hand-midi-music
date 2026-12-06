@@ -67,6 +67,13 @@ is one of its own, otherwise the loudest of its corners.
 - Samples load from `walk/samples/` (47 files, 1.1 MB, committed) and only fall back to the network when a file is
   missing, so venue Wi-Fi does not matter for the sound. The readout shows how many came from each.
 
+### Second sound set: `&sound=real`
+
+Recordings of real instruments (violin section, flute, French horn, harp, cello section) from VSCO-2 Community
+Edition, 7 s per note, played from their own attack and never looped, plus a small generated room reverb on each
+corner (`&reverb=0..1`, default 0.3 with this set, 0 without). 44 files, 3 MB, in `samples-real/`, local only.
+`samples-real/build.py` is how they were cut. The default stays FluidR3_GM until someone has compared them by ear.
+
 ## Files
 
 `index.html` shell, links, keys · `engine.js` clock, key, corner parts, loop recording · `audio.js` samples and
@@ -74,6 +81,8 @@ speaker routing · `net.js` relay and camera reading · `sim.js` the stand-in vi
 
 ## Credits (not written this weekend)
 
+- `samples-real/`: VSCO-2 Community Edition by Versilian Studios (Sam Gossner), CC0, from
+  github.com/sgossner/VSCO-2-CE, cut and converted to MP3 by `samples-real/build.py`.
 - Instrument samples: FluidR3_GM soundfont by Frank Wen, as MP3s from
   [gleitz/midi-js-soundfonts](https://github.com/gleitz/midi-js-soundfonts) (MIT). Copies are in `samples/`.
 - MQTT.js 5.17.0 from unpkg (MIT), loaded only when the relay is used; public relays broker.emqx.io and broker.hivemq.com.

@@ -16,16 +16,26 @@ export const FAMILIES = [
 ];
 export const DRONE = { inst: 'cello', load: [36, 39], note: 38 };
 
+// &sound=real: recordings of real instruments (VSCO-2 CE, CC0; see samples-real/build.py), 7 s each, played
+// from their own attack and never looped. The default set is FluidR3_GM, 3 s notes looped to sustain.
+const REAL = { string_ensemble_1: 'violins', flute: 'flute', french_horn: 'horn', orchestral_harp: 'harp', cello: 'cellos' };
+
 export class Bank {
-  constructor(ctx) { this.ctx = ctx; this.buf = new Map(); this.stat = { local: 0, remote: 0, failed: 0, total: 0 }; }
+  constructor(ctx, { real = false } = {}) { this.ctx = ctx; this.real = real; this.buf = new Map(); this.stat = { local: 0, remote: 0, failed: 0, total: 0 }; }
   async load(inst, [lo, hi]) {
     const jobs = [];
+    if (this.real) {
+      this.index ??= fetch('samples-real/index.json').then(r => r.json());
+      for (const m of (await this.index)[REAL[inst]]) if (m >= lo - 7 && m <= hi + 7) jobs.push(this.one(inst, m));
+      this.stat.total += jobs.length;
+      return void await Promise.all(jobs);
+    }
     for (let m = lo; m <= hi; m += 3) jobs.push(this.one(inst, m));
     this.stat.total += jobs.length;
     await Promise.all(jobs);
   }
   async one(inst, m) {
-    for (const [kind, url] of [['local', `samples/${inst}/${fileName(m)}.mp3`], ['remote', `${REMOTE}/${inst}-mp3/${fileName(m)}.mp3`]]) {
+    for (const [kind, url] of this.real ? [['local', `samples-real/${REAL[inst]}/${fileName(m)}.mp3`]] : [['local', `samples/${inst}/${fileName(m)}.mp3`], ['remote', `${REMOTE}/${inst}-mp3/${fileName(m)}.mp3`]]) {
       try {
         const r = await fetch(url);
         if (!r.ok) continue;
@@ -37,7 +47,7 @@ export class Bank {
   }
   nearest(inst, m) {
     let best = null, bd = 99;
-    for (let k = m - 6; k <= m + 6; k++) if (this.buf.has(inst + k) && Math.abs(k - m) < bd) { bd = Math.abs(k - m); best = k; }
+    for (let k = m - 7; k <= m + 7; k++) if (this.buf.has(inst + k) && Math.abs(k - m) < bd) { bd = Math.abs(k - m); best = k; }
     return best;
   }
   // start one note at time t into dest; returns a handle for release()
@@ -45,10 +55,11 @@ export class Bank {
     const k = this.nearest(inst, m); if (k == null) return null;
     const c = this.ctx, s = c.createBufferSource(), g = c.createGain();
     s.buffer = this.buf.get(inst + k); s.playbackRate.value = midiHz(m) / midiHz(k);
-    if (sustain) { s.loop = true; s.loopStart = Math.min(0.6, s.buffer.duration * 0.3); s.loopEnd = s.buffer.duration * 0.95; }
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vel, t + (sustain ? 0.07 : 0.004));
-    s.connect(g).connect(dest); s.start(t, sustain ? 0.02 : 0);
-    if (!sustain) s.stop(t + s.buffer.duration / s.playbackRate.value + 0.1);
+    const loop = sustain && !this.real;
+    if (loop) { s.loop = true; s.loopStart = Math.min(0.6, s.buffer.duration * 0.3); s.loopEnd = s.buffer.duration * 0.95; }
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vel * (this.real ? 0.22 : 1), t + (loop ? 0.07 : 0.004));
+    s.connect(g).connect(dest); s.start(t, loop ? 0.02 : 0);
+    if (!loop) s.stop(t + s.buffer.duration / s.playbackRate.value + 0.1);
     return { s, g, sustain };
   }
   release(v, t, tc = 0.1) {
@@ -62,7 +73,8 @@ export class Bank {
 // one compressor per channel because a DynamicsCompressor carries 2 channels at most). Otherwise stereo:
 // left corners left, right corners right, and the rear pair quieter and duller.
 export class Speakers {
-  constructor(ctx, { want = 0, order = [0, 1, 2, 3] } = {}) {
+  // reverb (0..1): a small generated room on each corner, kept inside that corner's own channel
+  constructor(ctx, { want = 0, order = [0, 1, 2, 3], reverb = 0 } = {}) {
     const max = ctx.destination.maxChannelCount;
     this.quad = want === 4 ? max >= 4 : want === 2 ? false : max >= 4;
     this.maxChannels = max;
@@ -71,15 +83,24 @@ export class Speakers {
     this.master = ctx.createGain(); this.master.gain.value = 2.6;
     this.in = [0, 1, 2, 3].map(() => { const g = ctx.createGain(); g.channelCount = 1; g.channelCountMode = 'explicit'; return g; });
     this.meters = [];
+    const feed = this.in.map(g => {
+      if (!(reverb > 0)) return g;
+      const len = Math.floor(ctx.sampleRate * 1.8), ir = ctx.createBuffer(1, len, ctx.sampleRate), d = ir.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3) * (i < 400 ? i / 400 : 1);
+      const cv = ctx.createConvolver(), wet = ctx.createGain(), out = ctx.createGain();
+      cv.normalize = true; cv.buffer = ir; cv.channelCount = 1; cv.channelCountMode = 'explicit'; wet.gain.value = reverb;
+      out.channelCount = 1; out.channelCountMode = 'explicit';
+      g.connect(out); g.connect(cv).connect(wet).connect(out); return out;
+    });
     if (this.quad) {
       ctx.destination.channelCount = 4; ctx.destination.channelCountMode = 'explicit'; ctx.destination.channelInterpretation = 'discrete';
       const merge = ctx.createChannelMerger(4);
-      this.in.forEach((g, i) => { const c = comp(); g.connect(c); c.connect(merge, 0, order[i]); this.meter(ctx, c); });
+      feed.forEach((g, i) => { const c = comp(); g.connect(c); c.connect(merge, 0, order[i]); this.meter(ctx, c); });
       merge.connect(this.master); this.master.channelCount = 4; this.master.channelCountMode = 'explicit'; this.master.channelInterpretation = 'discrete';
       this.master.connect(ctx.destination);
     } else {
       const bus = comp();
-      this.in.forEach((g, i) => {
+      feed.forEach((g, i) => {
         const rear = i >= 2, p = ctx.createStereoPanner(); p.pan.value = (i % 2 ? 1 : -1) * (rear ? 0.55 : 0.9);
         const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = rear ? 3200 : 16000;
         const lv = ctx.createGain(); lv.gain.value = rear ? 0.75 : 1;

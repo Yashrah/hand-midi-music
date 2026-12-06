@@ -64,7 +64,7 @@ if (role === 'view') {
   (function loop(now) { if (base) { S = base.S; S.p = base.S.p0 + (now - base.at) / 1000 * BPM / 30; hud.textContent = ''; } render(now); requestAnimationFrame(loop); })(performance.now());
 } else {
   const ctx = new AudioContext({ latencyHint: 'interactive' });
-  const bank = new Bank(ctx);
+  const real = Q.get('sound') === 'real', bank = new Bank(ctx, { real }); // sound=real: recorded instruments + room reverb
   const loading = Promise.all([...FAMILIES.map(f => bank.load(f.inst, f.load)), bank.load(DRONE.inst, DRONE.load)]);
   let engine = null, speakers = null, simT = num('t', 0), lastNow = performance.now(), lastSend = 0;
   const segs = route(ROOM);
@@ -79,7 +79,7 @@ if (role === 'view') {
   async function begin() {
     if (engine) return;
     await loading; await ctx.resume();
-    speakers = new Speakers(ctx, { want: num('speakers', 0), order: (Q.get('order') || '0,1,2,3').split(',').map(Number) });
+    speakers = new Speakers(ctx, { want: num('speakers', 0), order: (Q.get('order') || '0,1,2,3').split(',').map(Number), reverb: num('reverb', real ? 0.3 : 0) });
     engine = new Engine(ctx, bank, speakers, { room: ROOM, fadeS: num('fade', 360) });
     engine.start(); startEl.classList.add('hide');
     window.__walk = { engine, speakers, bank, ctx };
