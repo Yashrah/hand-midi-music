@@ -54,10 +54,10 @@ export class CamVisitor {
       hL: height(wr[0]), hR: height(wr[1]), h: height(wr[lead]), e, phase: 'camera' };
     this.fps += ((1 / dt) - this.fps) * 0.1; this.prev = wr; this.at = now;
   }
-  // the visitor while the phone sees someone; when it loses them they stay where they were, hands down
+  // the visitor while the phone sees someone; when it loses them they count as in the centre, so every corner goes back to its loop
   get(now = performance.now()) {
     if (!this.v) return null;
-    if (now - this.at > 1500) return { ...this.v, e: 0, phase: 'camera lost' };
+    if (now - this.at > 1500) return { x: this.room / 2, y: this.room / 2, hL: 0.1, hR: 0.1, h: 0.1, e: 0, phase: 'camera lost' };
     return this.v;
   }
 }
