@@ -74,7 +74,7 @@ function onEvent(e) {
 }
 const wall = t => Date.now() + (t - clock()) * 1000;      // when an audio-clock time will be heard, on the wall clock
 function onRemote(m) {
-  if (hub) return;
+  if (hub) { if (m.hb && YIELDS && (m.p === 'ceiling' || m.p === 'all')) stepDown(); return; }
   const t = clock() + (m.w - Date.now()) / 1000;
   if (m.hb) { heard = performance.now(); if (m.look != null && !Q.has('look')) look = m.look; return; }
   if (m.cut) { const o = byId.get(m.cut); if (o) o.cutAt = t; return; }
@@ -83,6 +83,12 @@ function onRemote(m) {
   const e = { ...m.e, t }; events.push(e); byId.set(e.id, e);
 }
 let heard = -1e9;
+// a circle that was started before the ceiling made the sound itself; it hands over when the ceiling (or the preview) starts
+const YIELDS = PANEL !== 'all' && PANEL !== 'ceiling' && !Q.has('sound'), timers = [];
+function stepDown() {
+  hub = false; timers.splice(0).forEach(clearInterval); engine = null; sound = null; ctx.close(); clock = () => performance.now() / 1000;
+  events.length = 0; byId.clear(); heard = performance.now();
+}
 if (chan) chan.onmessage = ev => onRemote(ev.data);
 
 // ---- bodies: the stand-in visitor, or phones in the room ----
@@ -121,16 +127,18 @@ async function start() {
     ctx = new AudioContext({ latencyHint: 'interactive' });
     sound = new Sound(ctx, CONFIG, { speakers: num('speakers', 0) === 2 ? 2 : 'auto', flipx: Q.get('flipx') === '1', flipy: Q.get('flipy') === '1' });
     await sound.load((n, of) => { $('msg').textContent = `loading instruments ${n} / ${of}`; });
-    ctx.resume();   // without a click (auto=1) the browser may hold the sound back until the first key or click
-    for (const ev of ['keydown', 'pointerdown']) addEventListener(ev, () => ctx.state !== 'running' && ctx.resume(), true);
+    if (hub) ctx.resume();   // without a click (auto=1) the browser may hold the sound back until the first key or click
+    for (const ev of ['keydown', 'pointerdown']) addEventListener(ev, () => ctx.state === 'suspended' && ctx.resume(), true);
+  }
+  if (hub) {   // still: a circle may have handed over to the ceiling while its instruments loaded
     clock = () => sound.now();
     engine = new Engine(CONFIG, onEvent);
     demoT0 = ctx.currentTime;
     if (Q.get('synctest') === '1') {   // one loud note every 2 s and nothing else, to measure picture against sound on a recording
       let n = 0; look = 1; hud = false;
-      setInterval(() => { const t = demoT0 + 1 + n * 2 + (n % 3) * 0.3; if (ctx.currentTime > t - 0.1) { n++; onEvent({ id: n, t, role: 2, zone: 0, inst: 'marimba', midi: 74, vel: 1, sus: 0, x: CONFIG.room.len / 2, y: CONFIG.room.wid / 2, bx: 0, by: 0.3 }); } }, 12);
-    } else setInterval(() => { if (ctx.state !== 'running') return; const now = ctx.currentTime; engine.update(people(now), now); engine.tick(now); }, 12);
-    setInterval(() => send({ hb: 1, w: Date.now(), look }), 500);
+      timers.push(setInterval(() => { const t = demoT0 + 1 + n * 2 + (n % 3) * 0.3; if (ctx.currentTime > t - 0.1) { n++; onEvent({ id: n, t, role: 2, zone: 0, inst: 'marimba', midi: 74, vel: 1, sus: 0, x: CONFIG.room.len / 2, y: CONFIG.room.wid / 2, bx: 0, by: 0.3 }); } }, 12));
+    } else timers.push(setInterval(() => { if (ctx.state !== 'running') return; const now = ctx.currentTime; engine.update(people(now), now); engine.tick(now); }, 12));
+    timers.push(setInterval(() => send({ hb: 1, w: Date.now(), look, p: PANEL }), 500));
   }
   $('start').classList.add('hidden');
   requestAnimationFrame(frame);
