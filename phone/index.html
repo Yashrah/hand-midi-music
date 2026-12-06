@@ -84,6 +84,11 @@ const PANEL = (Q.get('panel') || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const SILENT = !!PANEL && Q.get('sound') !== '1';
 const CIRCLE = PANEL.startsWith('circle') ? (PANEL === 'circle2' ? 1 : 0) : -1;
 let shared = null, tapestry = null;
+// &model=rtmo (or rtmo-t): the tracking model. &people=10: how many people are followed (MoveNet itself sees 6 at most).
+// &camera=osmo: the camera whose name contains this.
+const MODEL = (Q.get('model') || 'movenet').toLowerCase();
+if (Q.has('people')) CFG.people.max = Math.max(1, Math.min(12, parseInt(Q.get('people')) || 6));
+else if (MODEL.startsWith('rtmo')) CFG.people.max = 10;
 const FOLLOW = SILENT && !Q.has('look');   // a panel without a look of its own shows the one the sound screen shows
 let CAM = clean(Q.get('cam')) || 'front';                                                   // this phone's name
 const CAM_NAMES = (Q.get('cams') || 'front').split(',').map(clean).filter(Boolean);  // the phones a screen listens to
@@ -1864,6 +1869,13 @@ async function timeDetector(d, n = 10) {
 // WebGPU (Safari 26 / iOS 26, Chrome) can be faster than WebGL, but not on every phone: with &backend=auto the
 // first start times both and remembers the faster one on this phone (&backend=webgl or webgpu forces one).
 async function createDetector() {
+  if (MODEL.startsWith('rtmo')) {   // the heavier model that sees everyone (rtmo.js): a laptop with a camera on a cable
+    const { createRtmo } = await import('./rtmo.js');
+    detector = await createRtmo(MODEL, { loadScript, backend: BACKEND === 'webgl' ? 'auto' : BACKEND });
+    await detector.estimatePoses(video);
+    stat.delegate = MODEL + ' on ' + detector.backend;
+    return;
+  }
   for (const lib of ['tensorflow/tfjs-core@4.22.0/dist/tf-core.min.js', 'tensorflow/tfjs-converter@4.22.0/dist/tf-converter.min.js',
                      'tensorflow/tfjs-backend-webgl@4.22.0/dist/tf-backend-webgl.min.js', 'tensorflow-models/pose-detection@2.1.3/dist/pose-detection.min.js'])
     await tfLib(lib);
@@ -1919,7 +1931,8 @@ async function start(chosen, camName) {
       // a phone in the room uses its back camera (better, and its screen shows the picture for aiming)
       const facingMode = Q.get('facing') || 'environment';   // the back camera: better, and it faces the room
       let stream;
-      for (const video of [{ facingMode, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } }, { facingMode }, true]) {
+      const big = MODEL.startsWith('rtmo') ? { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } : { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } };
+      for (const video of [{ facingMode, ...big }, { facingMode }, true]) {
         try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video }); break; } // fall back to plainer requests
         catch (e) { if (video === true) throw e; }
       }
@@ -1930,6 +1943,12 @@ async function start(chosen, camName) {
           stream = await navigator.mediaDevices.getUserMedia({ audio: false,
             video: { deviceId: { exact: ultra.deviceId }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } } });
         } else { stat.lens = 'wide (no ultra-wide camera found)'; if (!Q.has('fov')) FOV = 67; }
+      }
+      if (Q.get('camera')) {
+        const want = Q.get('camera').toLowerCase(), cams_ = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+        const pick = cams_.find(d => d.label.toLowerCase().includes(want));
+        if (pick) { stream.getTracks().forEach(t => t.stop()); stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { deviceId: { exact: pick.deviceId }, ...big } }); }
+        else console.warn('no camera named ' + want + '; found: ' + cams_.map(d => d.label).join(', '));
       }
       video.srcObject = stream; await video.play();
       msg.textContent = 'Loading body tracking (~9 MB, first time only)…';

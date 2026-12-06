@@ -47,12 +47,12 @@ export function createTapestry(canvas, { len = 8, wid = 4, ground = 'dark', memo
         if (q && !far) put(1, [q[0] - slid, q[1], x, y], wd, alpha, c);
         last.set(key, [x, y, t]);
       };
-      const here = people.filter(p => p.present).slice(0, 6);
+      const here = people.filter(p => p.present).slice(0, 10);
       here.forEach((p, i) => {
         const [x, y] = at(p.z, p.y), c = yarn[p.band % yarn.length];
         const lv = lvl.set(p.id, (lvl.get(p.id) ?? 0) + (clamp01(p.level) - (lvl.get(p.id) ?? 0)) * Math.min(1, dt * 4)).get(p.id);   // the weight swells and thins
         thread(p.id + 'b', x, y, 0.006 + 0.014 * lv, c, 1);
-        if (i < 4) (p.wr || []).forEach((q, j) => {   // the wrists wind around the body's thread as the arms move
+        if (here.length + 2 * (i + 1) <= MARKS - 2) (p.wr || [])   // as many pairs of wrists as there are marks for.forEach((q, j) => {   // the wrists wind around the body's thread as the arms move
           if (!q) return;
           const lift = clamp01(-q[1] / 2 + 0.5);
           thread(p.id + 'w' + j, x + q[0] * 0.035, y + (j ? 1 : -1) * (0.02 + 0.07 * lift) + q[0] * 0.01, 0.0025 + 0.003 * lv,
