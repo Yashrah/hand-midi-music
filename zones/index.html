@@ -125,7 +125,7 @@ async function start() {
     demoT0 = ctx.currentTime;
     if (Q.get('synctest') === '1') {   // one loud note every 2 s and nothing else, to measure picture against sound on a recording
       let n = 0; look = 1; hud = false;
-      setInterval(() => { const t = demoT0 + 1 + n * 2; if (ctx.currentTime > t - 0.1) { n++; onEvent({ id: n, t, role: 2, zone: 0, inst: 'marimba', midi: 74, vel: 1, sus: 0, x: CONFIG.room.len / 2, y: CONFIG.room.wid / 2, bx: 0, by: 0.3 }); } }, 12);
+      setInterval(() => { const t = demoT0 + 1 + n * 2 + (n % 3) * 0.3; if (ctx.currentTime > t - 0.1) { n++; onEvent({ id: n, t, role: 2, zone: 0, inst: 'marimba', midi: 74, vel: 1, sus: 0, x: CONFIG.room.len / 2, y: CONFIG.room.wid / 2, bx: 0, by: 0.3 }); } }, 12);
     } else setInterval(() => { const now = ctx.currentTime; engine.update(people(now), now); engine.tick(now); }, 12);
     setInterval(() => send({ hb: 1, w: Date.now(), look }), 500);
   }
@@ -136,8 +136,10 @@ async function start() {
 $('go').onclick = start;
 if (Q.get('auto') === '1') start();
 
+// the picture is drawn `lead` ms early because a screen shows a frame later than a speaker plays a sample
+const LEAD = num('lead', 40) / 1000;
 function frame() {
-  const now = clock();
+  const now = clock() + LEAD;
   for (let i = events.length - 1; i >= 0; i--) { const e = events[i], end = e.t + (e.ring ?? e.sus + e.rel) + 0.2; if (now > end) { byId.delete(e.id); events.splice(i, 1); } }
   for (const p of panels) p.draw(events, byId, now, LOOKS[look]);
   if (hud) {
