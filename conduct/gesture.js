@@ -6,7 +6,6 @@ export const GEST = {
   onSpeed: 0.28,      // m/s: hands faster than this are conducting
   offSpeed: 0.14,     // ...and slower than this for stillMs are not
   stillMs: 700,
-  maxSpeed: 8,        // m/s: a faster jump is a tracking error and is ignored
   window: 1.6,        // s of hand positions kept for size and sharpness
   sizeLo: 0.08, sizeHi: 0.75, // m of hand travel mapped onto size 0..1
   ictusDown: 0.25,    // m/s downward before a turn upward counts as a beat
@@ -25,7 +24,8 @@ export class Baton {
     this.last = null; this.energy = 0; this.moving = false; this.stillT = 0; this.ticks = []; this.ictusN = 0;
     this.size = 0; this.sharp = 0;
   }
-  update(world, nowMs) {
+  // yaw: the facing Orienter settled on (deg). It ignores the tracker's left/right swaps, so use it when there is one.
+  update(world, nowMs, yaw = null) {
     const o = this.o;
     const out = { moving: this.moving, bpm: 0, size: this.size, sharp: this.sharp, energy: this.energy, ictus: this.ictusN, hands: null };
     if (!world || world.length < 25) { this.last = null; this.energy = 0; this.moving = out.moving = false; return out; }
@@ -33,15 +33,19 @@ export class Baton {
     this.last = nowMs;
     const mid = { x: (world[11].x + world[12].x) / 2, y: (world[11].y + world[12].y) / 2, z: (world[11].z + world[12].z) / 2 };
     let top = 0;
-    const sx = world[11].x - world[12].x, sz = world[11].z - world[12].z, sl = Math.hypot(sx, sz) || 1, ax = sx / sl, az = sz / sl;
+    let ax, az;
+    if (yaw != null) { ax = Math.cos(yaw * Math.PI / 180); az = -Math.sin(yaw * Math.PI / 180); }
+    else { const sx = world[11].x - world[12].x, sz = world[11].z - world[12].z, sl = Math.hypot(sx, sz) || 1; ax = sx / sl; az = sz / sl; }
+    // in the body's own frame (x along the shoulders, z out in front), so turning on the spot is not arm movement
+    const P = [15, 16].map(wi => { const w = world[wi], dx = w.x - mid.x, dz = w.z - mid.z; return { x: dx * ax + dz * az, y: w.y - mid.y, z: dz * ax - dx * az, vis: w.visibility ?? 1 }; });
+    // the tracker swapping left and right: each wrist lands where the other one was. Keep each hand with its own wrist.
+    const [a0, a1] = this.h.map(H => H.p), d = (p, q) => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
+    if (a0 && a1 && d(P[0], a1) + d(P[1], a0) + 0.1 < d(P[0], a0) + d(P[1], a1)) P.reverse();
     out.hands = [];
-    [15, 16].forEach((wi, k) => {
-      // in the body's own frame (x along the shoulders, z out in front), so turning on the spot is not arm movement
-      const H = this.h[k], w = world[wi], dx = w.x - mid.x, dz = w.z - mid.z, p = { x: dx * ax + dz * az, y: w.y - mid.y, z: dz * ax - dx * az };
+    P.forEach((p, k) => {
+      const H = this.h[k];
       out.hands.push(p);
-      if ((w.visibility ?? 1) < 0.4) { H.p = null; H.sp *= 0.8; return; }
-      // a hand cannot move 8 m/s: that is the tracker swapping left and right, not a gesture
-      if (H.p && Math.hypot(p.x - H.p.x, p.y - H.p.y, p.z - H.p.z) / dt > o.maxSpeed) H.p = null;
+      if (p.vis < 0.4) { H.p = null; H.sp *= 0.8; return; }
       if (H.p) {
         const a = ease(dt, 0.05);
         for (const q of ['x', 'y', 'z']) H.v[q] += ((p[q] - H.p[q]) / dt - H.v[q]) * a;

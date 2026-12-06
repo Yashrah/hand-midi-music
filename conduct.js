@@ -62,7 +62,7 @@ if (!HUB) {
 
 // ---------- hub ----------
 let ctx, player, score, ori = new Orienter(), baton = new Baton(), yawOff = 0, hid = false, demoT0 = 0, demoLoop = 0;
-let mouse = { x: 0.5, y: 0.8 }, pose = null, video = $('video'), lastVideoT = -1, lastF = performance.now(), tuttiT = null, sel = -1, world = null;
+let lastFG = null, lastFresh = 0, mouse = { x: 0.5, y: 0.8 }, pose = null, video = $('video'), lastVideoT = -1, lastF = performance.now(), tuttiT = null, sel = -1, world = null;
 const lv = SECTIONS.map(() => 0.55);
 window.__conduct = { state: () => S, player: () => player, audio: () => ({ state: ctx?.state, quad: player?.quad, channels: ctx?.destination.channelCount, max: ctx?.destination.maxChannelCount, voices: player?.voices }) };
 
@@ -94,13 +94,16 @@ async function startCamera() {
 }
 function frame() {
   const now = performance.now(), dt = Math.min(0.1, (now - lastF) / 1000); lastF = now;
-  let image = null;
+  let image = null, fresh = DEMO || MOUSE;
   if (DEMO && AUDIO && ctx.state !== 'running') demoT0 = now;   // the demo waits for sound
   if (DEMO) { const t = (now - demoT0) / 1000, loop = Math.floor(t / DEMO_LEN); if (loop !== demoLoop) { demoLoop = loop; player.seek(START_BAR); }
     const p = figure3d(demoConductor(t)); world = p.worldLandmarks; image = p.landmarks; }
   else if (MOUSE) { const e = 75 - 150 * mouse.y, p = figure3d({ yaw: ((mouse.x - 0.5) * 360 + 360) % 360, lElev: e, rElev: e, lAz: 35, rAz: 35 }); world = p.worldLandmarks; image = p.landmarks; }
-  else if (pose && video.readyState >= 2 && video.currentTime !== lastVideoT) { lastVideoT = video.currentTime; const r = pose.detectForVideo(video, now); world = r.worldLandmarks?.[0] || null; image = r.landmarks?.[0] || null; }
-  const f = ori.update(world, image, now), g = baton.update(world, now), yaw = ((f.yaw - yawOff) % 360 + 360) % 360;
+  else if (pose && video.readyState >= 2 && video.currentTime !== lastVideoT) { lastVideoT = video.currentTime; fresh = true; const r = pose.detectForVideo(video, now); world = r.worldLandmarks?.[0] || null; image = r.landmarks?.[0] || null; }
+  if (fresh) lastFresh = now; else if (now - lastFresh > 500) { world = null; fresh = true; }   // the camera stopped: nobody is conducting
+  // only a new pose is a new measurement: the screen can refresh faster than the camera
+  if (fresh || !lastFG) { const f0 = ori.update(world, image, now); lastFG = [f0, baton.update(world, now, f0.seen ? f0.yaw : null)]; }
+  const [f, g] = lastFG, yaw = ((f.yaw - yawOff) % 360 + 360) % 360;
   const go = f.seen && g.moving;
   if (f.seen) { let best = 0, bd = 1e9; SECTIONS.forEach((s, i) => { const d = ang(yaw, s.bearing); if (d < bd) { bd = d; best = i; } });
     if (sel < 0 || (best !== sel && bd + 12 <= ang(yaw, SECTIONS[sel].bearing))) sel = best; }

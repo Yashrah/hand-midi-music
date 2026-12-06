@@ -7,7 +7,7 @@ const b = new Baton(), ori = new Orienter();
 const log = [];
 for (let t = 0; t < DEMO_LEN; t += 1 / 30) {
   const p = figure3d(demoConductor(t));
-  const g = b.update(p.worldLandmarks, t * 1000), f = ori.update(p.worldLandmarks, p.landmarks, t * 1000);
+  const f = ori.update(p.worldLandmarks, p.landmarks, t * 1000), g = b.update(p.worldLandmarks, t * 1000, f.yaw);
   log.push({ t, ...g, yaw: f.yaw, lift: f.lift, r: tempoRatio(g, 150) });
 }
 const at = t => log[Math.round(t * 30)];
@@ -27,9 +27,9 @@ for (const t of [8, 18, 26, 35, 43, 52, 60]) console.log(t, Object.fromEntries([
   for (let t = 0; t < 4; t += 1 / 30) { const p = figure3d({ yaw: t * 90, lElev: 10, rElev: 10, lAz: 35, rAz: 35 }); moved ||= b2.update(p.worldLandmarks, t * 1000).moving; }
   assert(!moved, 'a turn alone does not start the piece'); }
 // the tracker swapping left and right for a few frames is not conducting
-{ const b3 = new Baton(); let moved = false;
-  for (let i = 0; i < 120; i++) { const p = figure3d({ yaw: 0, lElev: 10, rElev: 10, lAz: 80, rAz: 80 }), w = p.worldLandmarks;
+{ const b3 = new Baton(), o3 = new Orienter(); let moved = false;
+  for (let i = 0; i < 120; i++) { const p = figure3d({ yaw: 0, lElev: 10, rElev: 10, lAz: 60, rAz: 60 }), w = p.worldLandmarks;
     if (i % 40 > 36) for (const [l, r] of [[11, 12], [13, 14], [15, 16], [23, 24]]) [w[l], w[r]] = [w[r], w[l]];
-    moved ||= b3.update(w, i * 33).moving; }
+    const f3 = o3.update(w, p.landmarks, i * 33); moved ||= b3.update(w, i * 33, f3.yaw).moving; }
   assert(!moved, 'a left/right swap does not start the piece'); }
 console.log('conduct ok');
