@@ -17,6 +17,12 @@ export const CONDUCT = {
   tuttiHold: 0.7,     // held this long (s) brings everything in
   tuttiRamp: 1.5,     // s to ramp all levels to 1
   tuttiTau: 0.6,      // s, decay of the tutti flash envelope
+  // everyone else in the room (crowd.js energy 0..1): how many stems play, and how loud the mix is
+  crowdMinStems: 1,   // stems that keep playing when nobody else moves
+  crowdHyst: 0.04,    // energy must pass a step by this much to add or drop a stem
+  crowdHush: 0.35,    // gain of the whole mix when everyone else stands still
+  crowdStill: 0.25,   // energy where the hush has fully lifted
+  crowdTau: 0.5,      // s, stems fade in and out this fast
 };
 
 const ease = (dt, tau) => 1 - Math.exp(-dt / tau);
@@ -26,15 +32,20 @@ export class Orchestra {
   constructor(stems, opts = {}) {
     this.o = { ...CONDUCT, ...opts };
     this.stems = stems;
-    this.s = { sel: -1, caught: false, lv: stems.map(() => 0), br: stems.map(() => 0.6), tutti: 0 };
+    // lv: what the conductor set. out: what plays (lv after the crowd's gates). k: stems the crowd allows.
+    this.s = { sel: -1, caught: false, lv: stems.map(() => 0), br: stems.map(() => 0.6), tutti: 0,
+      out: stems.map(() => 0), k: stems.length, energy: null };
+    this.gate = stems.map(() => 1);
     this.lastSeen = -1e9; this.prevLift = 0; this.prevDiff = 0; this.wasOn = false;
     this.rate = 0; this.anchor = 0; this.releaseT = -1e9; this.lastT = null;
     this.heldSince = null; this.ramp = null;
   }
   get state() { return this.s; }
   setAll(v) { this.s.lv.fill(v); this.ramp = null; }
+  release() { this.s.caught = false; this.prevDiff = 0; } // a new conductor has to catch the level again
 
-  update(f, nowMs) {
+  // crowd: { energy } from crowd.js; null or energy null = the conductor is alone, nothing is gated.
+  update(f, nowMs, crowd = null) {
     const o = this.o, s = this.s;
     const dt = this.lastT == null ? 0.033 : Math.min(0.2, Math.max(0.001, (nowMs - this.lastT) / 1000));
     this.lastT = nowMs;
@@ -84,6 +95,24 @@ export class Orchestra {
       s.lv.forEach((_, i) => s.lv[i] = this.ramp.from[i] + (1 - this.ramp.from[i]) * k);
       if (k >= 1) this.ramp = null;
     }
+
+    // the crowd: the k loudest stems play (the one in the conductor's hands always among them), the rest fade out
+    const n = s.lv.length, e = crowd?.energy == null ? null : Math.max(0, Math.min(1, crowd.energy));
+    let master = 1;
+    if (e == null) s.k = n;
+    else {
+      const up = Math.ceil((e - o.crowdHyst) * n), down = Math.ceil((e + o.crowdHyst) * n);
+      if (up > s.k) s.k = up; else if (down < s.k) s.k = down;
+      s.k = Math.max(Math.min(o.crowdMinStems, n), Math.min(n, s.k));
+      master = o.crowdHush + (1 - o.crowdHush) * Math.min(1, e / o.crowdStill);
+    }
+    s.energy = e;
+    const held = s.caught ? s.sel : -1;
+    const order = s.lv.map((_, i) => i).sort((a, b) => (b === held) - (a === held) || s.lv[b] - s.lv[a] || a - b);
+    order.forEach((i, rank) => {
+      this.gate[i] += ((rank < s.k ? master : 0) - this.gate[i]) * ease(dt, o.crowdTau);
+      s.out[i] = s.lv[i] * this.gate[i];
+    });
     return s;
   }
 }

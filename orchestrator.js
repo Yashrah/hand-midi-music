@@ -5,6 +5,7 @@
 
 import { Orienter, figure3d, demoFigure, fuseYaw, phoneWorld } from './orient.js';
 import { Orchestra } from './orchestrate.js';
+import { Crowd } from './crowd.js';
 import { loadTrack, StemMixer, envAt } from './stems.js';
 import { createRoomView } from './roomview.js';
 import { openCamera, nextCamera } from './bodycam.js';
@@ -32,13 +33,13 @@ const CAMS_Q = Q.get('cams'), CAM2 = Q.get('camera2');
 const PHONES = (Q.get('phone') || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
 const PHONE_ROOM = (Q.get('phoneroom') || ROOM).toLowerCase().replace(/[^a-z0-9-]/g, '') || 'node';
 let ctx, mixer, track, view, rv, orch;
-let cams = [], armCam = 0, lastYaw = 0, rr = 0;
+let cams = [], armCam = 0, lastYaw = 0, rr = 0, crowd = null;
 let t0 = 0, seq = 0, lastPub = 0, pkt = null, curView = null, frames = 0, fps = 0, fpsT = 0;
 let bc, peer, conns = [], hub, lastSeq = -1, retryTimer, rec = null, hid = false;
 let storedOff = null;
 try { storedOff = JSON.parse(localStorage.getItem(`orch.yaw.${ROOM}`)); } catch {}
 const confAt = (c, now) => c.failed || !c.f || now - c.lastInf > 400 ? 0 : c.f.conf;
-window.__orch = { state: () => pkt, view: () => curView, audio: () => ({ state: ctx?.state, quad: mixer?.quad ?? false, restarts: mixer?.restarts ?? 0 }),
+window.__orch = { state: () => pkt, crowd: () => crowd && { ...crowd, lead: crowd.lead && { id: crowd.lead.id, near: crowd.lead.near } }, view: () => curView, audio: () => ({ state: ctx?.state, quad: mixer?.quad ?? false, restarts: mixer?.restarts ?? 0 }),
   cams: () => { const now = performance.now(); return cams.map(c => ({ label: c.label, seen: c.f?.seen ?? false,
     conf: confAt(c, now), raw: c.f?.raw, cyaw: c.cyaw, on: c.f?.on, lift: c.f?.lift, eL: c.f?.eL, eR: c.f?.eR,
     fps: c.fps ?? 0, age: c.lastInf ? Math.round(now - c.lastInf) : -1, failed: c.failed ?? null })); } };
@@ -230,7 +231,7 @@ function hudDraw(g, W, H, f) {
   g.textAlign = 'left'; g.fillStyle = 'rgba(255,255,255,.8)'; g.font = '12px ui-monospace, monospace';
   const camLine = cams.map((c, i) => c.failed ? `cam${i + 1}✕` : c.phone && c.status !== 'connected' ? `${c.phone}: ${c.status}` : `${c.phone ?? 'cam' + (i + 1)} ${confAt(c, nowMs).toFixed(2)}`).join(' · ');
   const failed = cams.filter(c => c.failed).map(c => `failed:${c.label}`).join(' ');
-  g.fillText(`${failed ? failed + ' · ' : ''}${f.seen ? 'seen' : '—'} · sel ${pkt?.sel ?? '–'} ${pkt?.caught ? 'caught' : ''} · ${camLine} · arms: cam${armCam + 1} · ${fps} fps · tt ${(pkt?.tt ?? 0).toFixed(1)}${rec ? ' · REC ' + rec.frames.length : ''}`, 14, H - 16);
+  g.fillText(`${failed ? failed + ' · ' : ''}${f.seen ? 'seen' : '—'} · sel ${pkt?.sel ?? '–'} ${pkt?.caught ? 'caught' : ''} · ${camLine} · arms: cam${armCam + 1} · ${fps} fps · tt ${(pkt?.tt ?? 0).toFixed(1)}${crowd ? ` · people ${crowd.n}${crowd.energy == null ? '' : ` energy ${crowd.energy.toFixed(2)} stems ${pkt?.k}`}` : ''}${rec ? ' · REC ' + rec.frames.length : ''}`, 14, H - 16);
 }
 
 // Build the camera list. parts: label substrings or 'demo'; each part matches every video input whose
@@ -309,7 +310,10 @@ async function startHub() {
     for (const c of cams) { // phones did their inference already: one Orienter update per new packet
       if (!c.phone || !c.msg || c.msg === c.used) continue;
       c.used = c.msg;
-      const w = phoneWorld(c.msg.p?.[0] ?? c.msg.l, c.msg.vw, c.msg.vh, c.pst ||= {}, now);
+      // everyone in the packet: the nearest person conducts, the rest feed the crowd's energy
+      const m = c.msg, cr = c.cr = (c.crowd ||= new Crowd()).update(m.p ?? (m.l ? [m.l] : []), m.vw, m.vh, now);
+      if (cr.changed) { c.ori = new Orienter(); orch.release(); }
+      const w = cr.lead ? phoneWorld(cr.lead.l, m.vw, m.vh, cr.lead.st, now, m.fov) : null;
       c.f = c.ori.update(w?.world ?? null, null, now); c.lastInf = now; c.infN++;
     }
     cams.forEach((c, i) => { if (!c.demo) return; // synthetic cameras need no inference budget
@@ -336,14 +340,17 @@ async function startHub() {
       if (i !== armCam && confAt(cams[i], now) > confAt(cams[armCam], now) * 1.3) { armCam = i; break; }
     const A = cams[armCam]?.f ?? cams.find(c => c.f)?.f ?? { on: false, lift: 0, spread: 0, eL: -90, eR: -90 };
     const f = { seen, yaw, on: A.on, lift: A.lift, spread: A.spread, eL: A.eL, eR: A.eR };
-    const s = orch.update(f, now);
+    const pc = cams[armCam]?.cr ? cams[armCam] : cams.find(c => c.cr);
+    crowd = pc && now - pc.lastInf < 1500 ? pc.cr : null;
+    const s = orch.update(f, now, crowd);
     if (now - lastPub >= 33) {
       lastPub = now; seq++;
       pkt = { t: 'o', n: seq, T: Math.max(0, (now - t0) / 1000), tt, yaw: f.yaw, on: f.on ? 1 : 0, lift: f.lift, spread: f.spread, seen: f.seen ? 1 : 0,
-        sel: s.sel, caught: s.caught ? 1 : 0, lv: [...s.lv], br: [...s.br], tutti: s.tutti };
+        sel: s.sel, caught: s.caught ? 1 : 0, lv: [...s.out], br: [...s.br], tutti: s.tutti,
+        cl: [...s.lv], ppl: crowd?.n ?? 0, en: s.energy, k: s.k };
       publish(pkt);
     }
-    if (mixer && pkt) { mixer.setState({ lv: s.lv, br: s.br }); mixer.sync(tt); }
+    if (mixer && pkt) { mixer.setState({ lv: s.out, br: s.br }); mixer.sync(tt); }
     if (ROLE === 'solo') { curView = buildView(pkt || { lv: [], br: [] }, tt); rv.draw(curView, (now - t0) / 1000, 0.033); }
     frames++;
     if (now - fpsT > 500) { fps = Math.round(frames * 1000 / (now - fpsT)); frames = 0; fpsT = now;
