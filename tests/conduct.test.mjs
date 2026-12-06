@@ -38,4 +38,9 @@ for (const t of [8, 18, 26, 35, 43, 52, 60]) console.log(t, Object.fromEntries([
     if (i === 70) w[15] = { ...w[15], x: w[15].x + 0.8, y: w[15].y - 0.5 };
     const f4 = o4.update(w, p.landmarks, t * 1000); moved ||= b4.update(w, t * 1000, f4.yaw).moving; }
   assert(!moved, 'a fast turn or a one-frame glitch does not start the piece'); }
+// someone leaves and another person stands still in a different pose: not conducting
+{ const b5 = new Baton(); let moved = false;
+  for (let i = 0; i < 120; i++) { const away = i >= 40 && i < 60, p = figure3d({ yaw: 0, lElev: i < 40 ? 10 : -60, rElev: i < 40 ? 10 : -60, lAz: 35, rAz: 35 });
+    const r = b5.update(away ? null : p.worldLandmarks, i * 33); if (i >= 60) moved ||= r.moving; }
+  assert(!moved, 'a pose that comes back somewhere else does not start the piece'); }
 console.log('conduct ok');
