@@ -121,7 +121,8 @@ export class Stage {
         const speed = m.R.r * (m.kind === 'strike' || m.kind === 'pluck' ? 0.15 : 1.5) * (0.4 + A), steps = 6;
         for (let i = 0; i < steps; i++) {
           q.ang += (rnd(m.id + a * 7 + i) - 0.5) * 0.18;
-          const dx = q.x - m.R.x, dy = q.y - m.R.y; if (Math.hypot(dx, dy) > m.R.r * 1.15) q.ang = Math.atan2(-dy, -dx) + (rnd(m.id + i) - 0.5);   // stay in the section's part of the room q.x += Math.cos(q.ang) * speed * dt / steps; q.y += Math.sin(q.ang) * speed * dt / steps;
+          const dx = q.x - m.R.x, dy = q.y - m.R.y; if (Math.hypot(dx, dy) > m.R.r * 1.15) q.ang = Math.atan2(-dy, -dx) + (rnd(m.id + i) - 0.5);   // stay in the section's part of the room
+          q.x += Math.cos(q.ang) * speed * dt / steps; q.y += Math.sin(q.ang) * speed * dt / steps;
           p.globalAlpha = 0.4; p.beginPath(); p.arc(q.x, q.y, q.w * (0.75 + 0.5 * rnd(m.id + i + a * 31)), 0, TAU); p.fill();
         }
         if (a < 0.05 && (m.kind === 'strike' || m.kind === 'pluck')) for (let i = 0; i < 9; i++) { const an = rnd(m.id + i * 3) * TAU, d = q.w * (2 + 5 * rnd(m.id + i)); p.globalAlpha = 0.6; p.beginPath(); p.arc(q.x + Math.cos(an) * d, q.y + Math.sin(an) * d, q.w * 0.25 * rnd(m.id + i * 7), 0, TAU); p.fill(); }
