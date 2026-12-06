@@ -1,0 +1,25 @@
+// node tests/conduct.test.mjs
+import assert from 'node:assert';
+import { Baton, tempoRatio, demoConductor, DEMO_LEN } from '../conduct/gesture.js';
+import { figure3d, Orienter } from '../orient.js';
+
+const b = new Baton(), ori = new Orienter();
+const log = [];
+for (let t = 0; t < DEMO_LEN; t += 1 / 30) {
+  const p = figure3d(demoConductor(t));
+  const g = b.update(p.worldLandmarks, t * 1000), f = ori.update(p.worldLandmarks, p.landmarks, t * 1000);
+  log.push({ t, ...g, yaw: f.yaw, lift: f.lift, r: tempoRatio(g, 150) });
+}
+const at = t => log[Math.round(t * 30)];
+assert(!at(4).moving, 'waits at the start');
+assert(at(8).moving, 'hesitant start is seen');
+assert(!at(12.3).moving, 'the stop is seen');
+assert(at(18).moving && at(50).moving, 'conducting');
+assert(!at(60).moving, 'stops at the end');
+assert(at(50).size > at(8).size + 0.3, `size grows: ${at(8).size} -> ${at(50).size}`);
+assert(at(52).sharp > at(18).sharp + 0.3, `sharpness grows: ${at(18).sharp} -> ${at(52).sharp}`);
+assert(Math.abs(at(18).bpm - 110) < 15, `beat is read: ${at(18).bpm}`);
+assert(Math.abs(at(52).bpm - 144) < 15, `beat is read: ${at(52).bpm}`);
+assert(at(52).r > at(8).r, 'tempo follows');
+for (const t of [8, 18, 26, 35, 43, 52, 60]) console.log(t, Object.fromEntries(['moving', 'bpm', 'size', 'sharp', 'energy', 'yaw', 'lift', 'r'].map(k => [k, typeof at(t)[k] === 'number' ? +at(t)[k].toFixed(2) : at(t)[k]])));
+console.log('conduct ok');

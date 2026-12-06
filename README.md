@@ -182,3 +182,42 @@ speaker square.
 
 Tests: `node tests/orient.test.mjs && node tests/orchestrate.test.mjs`; headless end-to-end:
 `node tools/orch-check.mjs` (`--net` adds the PeerJS path).
+
+## Conduct Mars (`conduct.html`)
+
+A visitor conducts a real orchestral piece: Holst's "Mars, the Bringer of War", played live from the score
+through sampled instruments. The piece does not play by itself. With nobody moving it holds on the 5/4
+rhythm, very quietly, on the bass note of the bar it stopped in; it moves forward only while someone beats.
+
+| The conductor | What changes |
+|---|---|
+| Beats with the arms | the piece advances; stop and it comes to rest and waits, then takes the bar again |
+| Beats faster or slower | tempo, 0.55x to 1.4x of the written tempo, eased over about 0.7 s |
+| Makes larger gestures | loudness and brightness of the whole orchestra |
+| Moves sharply or smoothly | note length and attack (staccato and tenuto marks in the score are kept) |
+| Turns to a corner and raises or lowers the arms | that section's level (strings front left, woodwinds front right, brass rear right, timpani/harps/organ rear left) |
+| Holds both arms overhead | every section to full |
+
+Fixed: the notes, the orchestration and the written dynamics the gestures scale.
+
+    python3 -m http.server 8001
+    http://localhost:8001/conduct.html?demo=1        scripted conductor (waits, hesitant start, build, stop)
+    http://localhost:8001/conduct.html?mouse=1       the mouse is the baton: up/down beats, left/right turns
+    http://localhost:8001/conduct.html               camera (MediaPipe pose, needs a network for the model)
+
+- `&panel=ceiling|circle1|circle2` one room surface full-window (default: a preview of all three);
+  `&role=view&panel=...` a silent surface that follows the hub page on the same machine (BroadcastChannel).
+  `&ceilh=1560` ceiling height in pixels (default 1600), `&res=1` native resolution, `&rot=`, `&mirror=1`.
+- `&look=1..4` or keys `1`-`4`: materials, light, ink, geometry. Arrow keys jump four bars, `Home` restarts,
+  `F` sets "this is front", `H` hides the text. `&bar=` start bar, `&audio=0`, `&speakers=2` forces stereo.
+- Sound: one section per speaker (FL FR RL RR) when the output has four channels, otherwise stereo.
+- Files: `conduct/gesture.js` (beat, size, sharpness from pose; the demo conductor), `conduct/player.js`
+  (playhead, tempo, the waiting rhythm, samples, speakers), `conduct/looks.js` (the four looks),
+  `conduct/mars.json` (the notes), `conduct/sf/` (samples). Test: `node tests/conduct.test.mjs`.
+- Rebuild the notes from MusicXML: `python3 tools/score2json.py mars.musicxml conduct/mars.json`, then
+  `python3 tools/fetch-soundfont.py`.
+
+Credits: Gustav Holst, "Mars, the Bringer of War" from The Planets (composed 1914-16, published 1921).
+Score: OpenScore edition transcribed by Frank Luna, Mark Pearse and Douglas Robb, marked CC0
+(https://musescore.com/openscore/scores/5271023); it has no unpitched percussion (snare, cymbals, bass drum,
+gong). Samples: FluidR3_GM by Frank Wen (MIT) via https://github.com/gleitz/midi-js-soundfonts.
