@@ -59,7 +59,7 @@ function publish(p) {
   for (const c of conns) if (c.open) c.send(p);
   if (rec) rec.frames.push(p);
 }
-function initHubNet() { loadPeerJS().then(() => {
+function initHubNet() { initRelay(); loadPeerJS().then(() => {
   peer = new Peer(HUB_ID, peerOpts());
   peer.on('connection', c => { const drop = () => conns = conns.filter(x => x !== c);
     c.on('open', () => conns.push(c)); c.on('close', drop); c.on('error', drop); });
@@ -71,7 +71,35 @@ function initHubNet() { loadPeerJS().then(() => {
 }).catch(() => {}); }
 // Each phone page is a PeerJS hub `handmusic-<room>-<name>` sending { t: 'b', s, n, vw, vh, p: [person...] }.
 function connectPhones() {
+  initRelay();
   for (const c of cams) if (c.phone) connectPhone(c);
+}
+function phoneData(c, d) {
+  if (d?.t !== 'b') return;
+  if (d.s !== c.sess) { c.sess = d.s; c.lastN = -1; }
+  if (d.n <= c.lastN && c.lastN - d.n < 1000) return;
+  c.lastN = d.n; c.msg = d;
+}
+// Second route for when PeerJS's public server refuses the network (429 on a shared venue address): the phone page,
+// opened with &relay=1, also publishes every frame to public MQTT relays; listen there and take whichever copy comes first.
+const RELAYS = Q.get('relay') === '0' ? [] : ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+let relayOn = false;
+function initRelay() {
+  if (relayOn || !RELAYS.length || !cams.some(c => c.phone)) return;
+  relayOn = true;
+  const sc = document.createElement('script'); sc.src = 'https://unpkg.com/mqtt@5.17.0/dist/mqtt.min.js';
+  sc.onload = () => { for (const url of RELAYS) {
+    const m = mqtt.connect(url, { reconnectPeriod: 2000, connectTimeout: 8000, keepalive: 20 });
+    m.on('connect', () => m.subscribe(cams.filter(c => c.phone).map(c => `handmusic/${PHONE_ROOM}/${c.phone}/b`)));
+    m.on('error', () => {});
+    m.on('message', (topic, payload) => {
+      let d; try { d = JSON.parse(payload.toString()); } catch { return; }
+      const c = cams.find(c => c.phone === topic.split('/')[2]); if (!c) return;
+      if (!c.conn?.open) c.status = 'receiving through the relay';
+      phoneData(c, d);
+    });
+  } };
+  document.head.appendChild(sc);
 }
 function connectPhone(c) {
   clearTimeout(c.retry);
@@ -82,12 +110,7 @@ function connectPhone(c) {
   const conn = c.conn = peer.connect(`handmusic-${PHONE_ROOM}-${c.phone}`, { serialization: 'json' });
   c.status = 'looking for phone…';
   conn.on('open', () => { c.status = 'connected'; c.lastN = -1; });
-  conn.on('data', d => {
-    if (d?.t !== 'b') return;
-    if (d.s !== c.sess) { c.sess = d.s; c.lastN = -1; }
-    if (d.n <= c.lastN && c.lastN - d.n < 1000) return;
-    c.lastN = d.n; c.msg = d;
-  });
+  conn.on('data', d => phoneData(c, d));
   conn.on('close', () => { if (c.conn === conn) { c.conn = null; c.status = 'phone disconnected'; c.retry = setTimeout(() => connectPhone(c), 1000); } });
   c.retry = setTimeout(() => { if (!conn.open) connectPhone(c); }, 4000);
 }
