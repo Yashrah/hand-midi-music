@@ -13,12 +13,25 @@ played stays in that corner and loops. A part nobody revisits fades (6 minutes b
     http://localhost:8011/?role=demo             # sound + stand-in visitor + all three screens in one window
 
 Click once to start the sound. Keys: `F` (or `1`-`4`) speed of the stand-in visitor ×1 ×2 ×4 ×8, `R` restart the arc,
-`X` clear all phrases, `H` hide the text. Click the ceiling picture to walk with the mouse; scroll (or `W`/`S`) moves
+`X` clear all phrases, `T` one harp note per speaker in turn (FL, FR, RL, RR) to check the wiring, `H` hide the text. Click the ceiling picture to walk with the mouse; scroll (or `W`/`S`) moves
 the hand; `A` gives control back to the stand-in visitor.
+
+## With a camera (a real visitor)
+
+Open `phone/` on the phone as before with `&relay=1`, then the sound page with `role=live` and the same `room=`:
+
+    phone:  …/phone/?role=cam&room=node&relay=1
+    sound:  …/walk/?role=live&room=node
+
+One phone gives across-the-room from where the person is in the picture and depth from how tall their torso looks.
+The readout shows that torso size: stand next to the phone and put the number in `&near=`, stand at the far wall and
+put it in `&far=`. `&mirror=1` swaps left and right, `&flipdepth=1` swaps near and far, `&cam=` is the phone's name
+(`front` by default). Hand height and movement use the same measures as `phone/config.js` (`pitch`, `move`).
 
 ## One link per screen
 
-Open the sound page first, then the silent screens **in the same browser** (they listen on a BroadcastChannel):
+Open the sound page first, then the silent screens. In the same browser they need nothing more. On other computers
+add `&relay=1` to the sound page and to every screen (state then travels over the public MQTT relays `phone/` uses):
 
     ?role=demo&panel=ceiling          the room from above: four pools, the phrase held in each, the visitor's path
     ?role=view&panel=circle1&c1=0,1   the section nearest circle 1 as a figure (corners 0 and 1)
@@ -29,7 +42,9 @@ is one of its own, otherwise the loudest of its corners.
 
 | Link option | Meaning | Default |
 |---|---|---|
-| `role` | `demo` = makes the sound and runs the visitor, `view` = silent screen | `demo` |
+| `role` | `demo` = sound + stand-in visitor, `live` = sound + phone camera, `view` = silent screen | `demo` |
+| `relay` | `1` = also use the MQTT relays (always on for `live`); or a `wss://` address | off |
+| `near`, `far`, `mirror`, `flipdepth`, `cam` | camera placement, see above | `0.3`, `0.1`, off, off, `front` |
 | `panel` | `ceiling`, `circle1`, `circle2`, `all` | `all` |
 | `c1`, `c2` | corners each circle follows | `0,1` and `3,2` |
 | `ceilw`, `ceilh` | ceiling LED pixels | `3840`, `1600` |
@@ -48,17 +63,20 @@ is one of its own, otherwise the loudest of its corners.
   and is a chord tone of its bar, and a phrase always replays in the bar it was played in, so parts cannot clash.
 - With 4 output channels each corner goes to its own channel (discrete, one compressor per channel). With 2,
   left corners go left and right corners right; the rear pair is quieter and duller.
+- `quadcheck.html` renders the 4-speaker routing offline and prints which channel each corner reaches.
 - Samples load from `walk/samples/` (47 files, 1.1 MB, committed) and only fall back to the network when a file is
   missing, so venue Wi-Fi does not matter for the sound. The readout shows how many came from each.
 
 ## Files
 
 `index.html` shell, links, keys · `engine.js` clock, key, corner parts, loop recording · `audio.js` samples and
-speaker routing · `sim.js` the stand-in visitor's route · `draw.js` the two pictures.
+speaker routing · `net.js` relay and camera reading · `sim.js` the stand-in visitor's route · `draw.js` the two pictures.
 
 ## Credits (not written this weekend)
 
 - Instrument samples: FluidR3_GM soundfont by Frank Wen, as MP3s from
   [gleitz/midi-js-soundfonts](https://github.com/gleitz/midi-js-soundfonts) (MIT). Copies are in `samples/`.
+- MQTT.js 5.17.0 from unpkg (MIT), loaded only when the relay is used; public relays broker.emqx.io and broker.hivemq.com.
+- The camera page is `../phone/` (the team build); `walk/` only reads the keypoints it sends.
 - The load-every-third-semitone-and-pitch-shift scheme and the per-channel compressor layout follow `../sampler.js`
   and `../stems.js` in this repo.

@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>walk/ 4-speaker routing check</title>
+<pre id="out">running…</pre>
+<script type="module">
+// Renders the speaker routing into a 4-channel offline buffer: a tone into each corner in turn, one second each,
+// and prints how loud each output channel is during each second. It checks the routing, not a real device.
+import { Speakers } from './audio.js';
+const sr = 44100, ctx = new OfflineAudioContext(4, sr * 4, sr), sp = new Speakers(ctx, { want: 4 });
+for (let i = 0; i < 4; i++) { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = 330; g.gain.value = 0.3; o.connect(g).connect(sp.in[i]); o.start(i); o.stop(i + 1); }
+const buf = await ctx.startRendering(), names = ['front-left', 'front-right', 'rear-left', 'rear-right'];
+let text = `quad path chosen: ${sp.quad}\n`, ok = sp.quad;
+for (let i = 0; i < 4; i++) {
+  const rms = [0, 1, 2, 3].map(ch => { const d = buf.getChannelData(ch).subarray(i * sr + 4410, (i + 1) * sr - 4410); let s = 0; for (const x of d) s += x * x; return Math.sqrt(s / d.length); });
+  ok = ok && rms.every((r, ch) => ch === i ? r > 0.05 : r < 0.001);
+  text += `tone into ${names[i]} corner → channel levels ${rms.map(r => r.toFixed(3)).join('  ')}\n`;
+}
+document.getElementById('out').textContent = text + (ok ? 'PASS: each corner reaches only its own channel' : 'FAIL');
+</script>

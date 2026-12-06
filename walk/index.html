@@ -24,9 +24,10 @@ import { Bank, Speakers, FAMILIES, DRONE } from './audio.js';
 import { Engine, STEPS, CHORD_NAMES, BPM } from './engine.js';
 import { route, demoVisitor, ARC_S } from './sim.js';
 import { Ceiling, Circle } from './draw.js';
+import { relay, CamVisitor } from './net.js';
 
 const Q = new URLSearchParams(location.search), num = (k, d) => Q.has(k) && isFinite(+Q.get(k)) ? +Q.get(k) : d;
-const role = Q.get('role') || 'demo';            // demo: makes the sound and runs the visitor; view: a silent screen
+const role = Q.get('role') || 'demo';            // demo: sound + stand-in visitor; live: sound + a phone/ camera; view: a silent screen
 const panel = Q.get('panel') || 'all';           // ceiling | circle1 | circle2 | all
 const roomId = Q.get('room') || 'node';
 const ROOM = num('size', 4);                     // metres between speakers
@@ -35,6 +36,10 @@ const ceilW = num('ceilw', 3840), ceilH = num('ceilh', 1600);
 const follows = { circle1: (Q.get('c1') || '0,1').split(',').map(Number), circle2: (Q.get('c2') || '3,2').split(',').map(Number) };
 const SPEEDS = [1, 2, 4, 8];
 let speed = num('speed', 1), hudOn = Q.get('hud') !== '0';
+// &relay=1 (or &relay=wss://…): screens on other computers, and the camera. role=live always uses it.
+const relayQ = Q.get('relay'), relayOn = role === 'live' || (relayQ && relayQ !== '0');
+const relayUrls = relayQ && relayQ !== '1' && relayQ !== '0' ? relayQ.split(',') : null;
+const camName = Q.get('cam') || 'front';
 
 const stage = document.getElementById('stage'), hud = document.getElementById('hud'), startEl = document.getElementById('start');
 const mk = (id, w, h) => { const c = document.createElement('canvas'); c.id = id; c.width = Math.round(w * res); c.height = Math.round(h * res); stage.appendChild(c); return c; };
@@ -49,9 +54,13 @@ function render(now) { if (S) for (const v of views) v.draw(S, now); }
 
 if (role === 'view') {
   startEl.classList.add('hide');
-  let base = null;
-  chan.onmessage = e => { base = { S: e.data, at: performance.now() }; };
-  hud.textContent = 'silent screen: waiting for the sound page (same browser, same room=)';
+  let base = null, loops = null, net = null;
+  const take = d => { if (base && d.id === base.S.id && d.q <= base.S.q) return; // the same message by another route
+    if (d.k[0].loop) loops = d.k.map(k => k.loop); else if (loops) d.k.forEach((k, i) => { k.loop = loops[i]; }); else return;
+    base = { S: d, at: performance.now() }; };
+  chan.onmessage = e => take(e.data);
+  if (relayOn) relay(roomId, relayUrls, [['walk', 's']], (name, d) => take(d)).then(n => { net = n; }).catch(e => { hud.textContent = String(e.message); });
+  hud.textContent = relayOn ? 'silent screen: waiting for the sound page (same room=, relay=1 on both)' : 'silent screen: waiting for the sound page (same browser, same room=; other computers need relay=1 on both)';
   (function loop(now) { if (base) { S = base.S; S.p = base.S.p0 + (now - base.at) / 1000 * BPM / 30; hud.textContent = ''; } render(now); requestAnimationFrame(loop); })(performance.now());
 } else {
   const ctx = new AudioContext({ latencyHint: 'interactive' });
@@ -61,6 +70,10 @@ if (role === 'view') {
   const segs = route(ROOM);
   const manual = { on: false, x: ROOM / 2, y: ROOM / 2, h: 0.4, e: 0 };
   const vis = { x: ROOM / 2, y: ROOM / 2, hL: 0.1, hR: 0.1, h: 0.1, e: 0 };
+  const cam = role === 'live' ? new CamVisitor({ room: ROOM, near: num('near', 0.3), far: num('far', 0.1), mirror: Q.get('mirror') === '1', flipDepth: Q.get('flipdepth') === '1' }) : null;
+  let net = null, netErr = '', sendQ = 0, lastLoops = 0, testAt = -1;
+  const sid = Math.random().toString(36).slice(2, 8);
+  if (relayOn) relay(roomId, relayUrls, cam ? [[camName, 'b']] : [], (name, d) => cam?.onFrame(d)).then(n => { net = n; }).catch(e => { netErr = e.message; });
 
   loading.then(() => { document.getElementById('startMsg').textContent = 'Click to start the sound'; if (Q.get('autostart') === '1') begin(); });
   async function begin() {
@@ -94,6 +107,7 @@ if (role === 'view') {
     else if (k === 's' || k === 'arrowdown') lift(-0.07);
     else if (k === 'r') simT = 0;
     else if (k === 'x' && engine) engine.corners.forEach(c => engine.clear(c.i));
+    else if (k === 't' && engine) { testAt = (testAt + 1) % 4; bank.play('orchestral_harp', 62 + testAt * 4, 1, ctx.currentTime + 0.05, speakers.in[testAt], false); } // speaker check: FL, FR, RL, RR in turn
   });
 
   function tick() {
@@ -101,17 +115,21 @@ if (role === 'view') {
     if (!engine) return;
     let v, phase = 'by hand';
     if (manual.on) { manual.e *= Math.pow(0.25, dt); v = { x: manual.x, y: manual.y, h: manual.h, hR: manual.h, hL: manual.h * 0.6, e: manual.e }; }
+    else if (cam) { v = cam.get(now) || { x: ROOM / 2, y: ROOM / 2, hL: 0.1, hR: 0.1, h: 0.1, e: 0 }; phase = v.phase || 'waiting for the phone'; }
     else { simT += dt * speed; v = demoVisitor(segs, simT, now / 1000); phase = v.phase; }
     const a = 1 - Math.pow(0.001, dt);
     for (const key of ['x', 'y', 'hL', 'hR', 'h', 'e']) vis[key] += (v[key] - vis[key]) * (key === 'x' || key === 'y' ? 1 : a);
-    engine.tick(vis, manual.on ? dt : dt * speed);
+    engine.tick(vis, manual.on || cam ? dt : dt * speed);
     S = engine.state();
-    if (now - lastSend > 50) { lastSend = now; chan.postMessage({ ...S, p0: S.p }); }
+    if (now - lastSend > 50) { lastSend = now; const msg = { ...S, p0: S.p, id: sid, q: ++sendQ }; chan.postMessage(msg);
+      // over the relay: 10 times a second, and the phrases themselves only once a second
+      if (net && sendQ % 2 === 0) { const full = now - lastLoops > 1000; if (full) lastLoops = now;
+        net.send('walk', 's', full ? msg : { ...msg, k: msg.k.map(({ loop, ...rest }) => rest) }); } }
     if (hudOn) {
       const st = bank.stat, lv = speakers.levels().map(x => x.toFixed(3)).join(' ');
       hud.textContent = `sound: ${speakers.quad ? '4 speakers (FL FR RL RR)' : 'stereo'}  ·  device offers ${speakers.maxChannels} channels  ·  samples: ${st.local} local, ${st.remote} network, ${st.failed} failed\n` +
-        `bar ${(Math.floor(S.p / 8) % 4) + 1}/4 (${CHORD_NAMES[Math.floor(S.p / 8) % 4]})  ·  visitor ${manual.on ? 'by hand' : `${Math.floor((simT % ARC_S) / 60)}:${String(Math.floor(simT % 60)).padStart(2, '0')} of 5:00, ${phase}, speed ×${speed}`}  ·  corner levels ${lv}\n` +
-        `F speed  ·  click ceiling = walk with the mouse, scroll or W/S = hand  ·  A demo visitor  ·  R restart  ·  X clear  ·  H hide this`;
+        `bar ${(Math.floor(S.p / 8) % 4) + 1}/4 (${CHORD_NAMES[Math.floor(S.p / 8) % 4]})  ·  visitor ${manual.on ? 'by hand' : cam ? `${phase}, ${cam.fps.toFixed(0)} frames/s from phone "${camName}", torso ${cam.torsoFrac.toFixed(2)} of picture height` : `${Math.floor((simT % ARC_S) / 60)}:${String(Math.floor(simT % 60)).padStart(2, '0')} of 5:00, ${phase}, speed ×${speed}`}${relayOn ? `  ·  relays ${net ? net.up() : 0}/2 ${netErr}` : ''}  ·  corner levels ${lv}\n` +
+        `F speed  ·  click ceiling = walk with the mouse, scroll or W/S = hand  ·  A demo visitor  ·  R restart  ·  X clear  ·  T speaker check  ·  H hide this`;
     } else hud.textContent = '';
   }
   setInterval(tick, 25); // a timer, not animation frames, so the music keeps time when the tab is hidden
