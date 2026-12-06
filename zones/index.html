@@ -36,7 +36,7 @@ import { demoVisitor, LOOP } from './demo.js';
 //   len= wid= (room, metres), cw= ch= (ceiling pixels), res= (drawing resolution, 1 = full)
 const Q = new URLSearchParams(location.search), num = (k, d) => Q.has(k) && isFinite(+Q.get(k)) ? +Q.get(k) : d;
 const $ = id => document.getElementById(id);
-const ROLE = Q.get('role') === 'view' ? 'view' : 'demo', PANEL = (Q.get('panel') || 'all').toLowerCase(), ROOM = (Q.get('room') || 'node').replace(/[^a-z0-9-]/gi, '');
+const ROLE = Q.get('role') === 'view' ? 'view' : 'demo', PANEL = (Q.get('panel') || 'all').toLowerCase(), ROOM = (Q.get('room') || 'node').toLowerCase().replace(/[^a-z0-9-]/g, '');
 CONFIG.room.len = num('len', CONFIG.room.len); CONFIG.room.wid = num('wid', CONFIG.room.wid);
 CONFIG.ceiling.w = num('cw', CONFIG.ceiling.w); CONFIG.ceiling.h = num('ch', CONFIG.ceiling.h);
 let look = Math.max(0, LOOKS.indexOf(Q.get('look') || 'materials')), cycle = Q.get('look') === 'cycle', hud = PANEL === 'all' && Q.get('hud') !== '0';
