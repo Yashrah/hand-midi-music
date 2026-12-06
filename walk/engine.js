@@ -86,7 +86,7 @@ export class Engine {
     }
   }
   voice(c, e, t, n) {
-    if (e && e.tie && c.voice) return;
+    if (e && e.tie && c.voice && c.note === e.n) return;
     this.bank.release(c.voice, t); c.voice = null;
     if (!e) { c.note = null; return; }
     c.voice = this.bank.play(c.fam.inst, e.n, e.v, t, c.partG, c.fam.sustain);
