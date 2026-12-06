@@ -109,6 +109,7 @@ function frame() {
     if (sel < 0 || (best !== sel && bd + 12 <= ang(yaw, SECTIONS[sel].bearing))) sel = best; }
   if (go && f.on && sel >= 0) lv[sel] += (clamp01(0.25 + f.lift) - lv[sel]) * ease(dt, 0.6);          // raise the arms toward a section: it comes forward
   if (f.seen && f.eL > 60 && f.eR > 60) { tuttiT ??= now; if (now - tuttiT > 700) lv.forEach((_, i) => lv[i] += (1 - lv[i]) * ease(dt, 0.5)); } else tuttiT = null;
+  if (player.ended && !go && !DEMO) player.seek(0);   // the piece is over and the conductor has stopped: ready for the next one
   player.go = go;
   player.set({ ratio: tempoRatio(g, score.bpmAt(player.beat)), dyn: g.size, art: g.sharp, lv });
   const bar = player.bar, barStart = score.bars[bar], barLen = (score.bars[bar + 1] ?? score.beats) - barStart;
