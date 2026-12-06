@@ -23,10 +23,28 @@ export const CONDUCT = {
   crowdPulse: 0.6,    // how deep that section dips at the start of each beat at full movement
   crowdUpTau: 0.3,    // s, a section follows its person this fast when they start moving
   crowdDownTau: 1.2,  // s, and settles this slowly when they stop
+  // the cut: both arms thrown down from above the shoulders jumps the piece to another part on the next bar
+  jumpHi: 20,         // deg, both arms above this = raised
+  jumpLo: -45,        // deg, both arms below this = down
+  jumpMs: 450,        // raised to down within this long is a throw, slower is just lowering the arms
+  jumpRefMs: 4000,    // no second cut for this long
+  jumpFrac: 1 / 3,    // how far ahead the piece jumps, as a part of its length (rounded to whole phrases)
+  jumpPhrase: 4,      // bars per phrase
+  beatsPerBar: 4,
 };
 
 const ease = (dt, tau) => 1 - Math.exp(-dt / tau);
 const ang = (a, b) => Math.abs(((a - b + 180) % 360 + 360) % 360 - 180);
+
+// When and how far to cut. tt: track position (s). Returns { wait: s until the next bar line, shift: s to jump ahead
+// there }. shift is a whole number of bars, so the beat carries straight on in the new place.
+export function jumpPlan(tt, bpm, duration, o = CONDUCT) {
+  const bar = o.beatsPerBar * 60 / (bpm || 120), ph = bar * o.jumpPhrase;
+  const wait = (bar - (tt % bar)) % bar;
+  let shift = Math.round(duration * o.jumpFrac / ph) * ph;
+  if (shift < bar || shift > duration - bar) shift = Math.max(1, Math.round(duration * o.jumpFrac / bar)) * bar;
+  return { wait, shift, bar };
+}
 
 export class Orchestra {
   constructor(stems, opts = {}) {
@@ -35,7 +53,8 @@ export class Orchestra {
     // lv, br: what the conductor set. out, bo: what plays (lv and br after everyone else's pulse and brightness).
     // act: how much each section is being moved by someone else, 0..1. k and energy are kept for the views.
     this.s = { sel: -1, caught: false, lv: stems.map(() => 0), br: stems.map(() => 0.6), tutti: 0,
-      out: stems.map(() => 0), bo: stems.map(() => 0.6), act: stems.map(() => 0), k: stems.length, energy: null };
+      out: stems.map(() => 0), bo: stems.map(() => 0.6), act: stems.map(() => 0), k: stems.length, energy: null, jumps: 0 };
+    this.hiT = -1e9; this.jumpT = -1e9;
     this.lastSeen = -1e9; this.prevLift = 0; this.prevDiff = 0; this.wasOn = false;
     this.rate = 0; this.anchor = 0; this.releaseT = -1e9; this.lastT = null;
     this.heldSince = null; this.ramp = null;
@@ -63,6 +82,14 @@ export class Orchestra {
       if (s.sel !== this.prevSel) s.caught = false;
     }
     this.prevSel = s.sel;
+
+    // the cut: s.jumps counts throws; the page turns each one into a jump on the next bar (jumpPlan)
+    if (f.seen) {
+      if (Math.min(f.eL, f.eR) >= o.jumpHi) this.hiT = nowMs;
+      else if (Math.max(f.eL, f.eR) <= o.jumpLo && nowMs - this.hiT <= o.jumpMs && nowMs - this.jumpT > o.jumpRefMs) {
+        s.jumps++; this.jumpT = nowMs; this.hiT = -1e9;
+      }
+    }
 
     if (f.on && !this.wasOn) s.caught = false; // fresh arms always re-catch, never grab
     this.wasOn = !!f.on;

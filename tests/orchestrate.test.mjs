@@ -1,5 +1,5 @@
 // node tests/orchestrate.test.mjs -- synthetic features through orchestrate.js at 30 Hz
-import { Orchestra, CONDUCT } from '../orchestrate.js';
+import { Orchestra, CONDUCT, jumpPlan } from '../orchestrate.js';
 const ok = (c, m) => console.log((c ? 'ok   ' : 'FAIL ') + m) || (!c && (process.exitCode = 1));
 const FPS = 30, STEMS = [0, 90, 180, 270].map(b => ({ id: 's' + b, bearing: b }));
 const feat = (yaw, lift, { on = lift > 0, spread = 0.5, seen = true, e = 20 } = {}) =>
@@ -105,4 +105,33 @@ const run = (o, seconds, f) => { // f: feature or fn(elapsed s) -> feature
   run(o, 0.6, feat(90, 0.5, { spread: 0 }));  // turn away: br[0] must not move, stem 1 uncaught
   s = o.state;
   ok(Math.abs(s.br[0] - held) < 0.001 && Math.abs(s.br[1] - 0.6) < 0.01, `uncaught: br holds (${s.br[0].toFixed(2)}, ${s.br[1].toFixed(2)})`);
+}
+
+// --- the cut: both arms thrown down from above the shoulders ---
+{
+  const stems = [0, 90, 180, 270].map(bearing => ({ bearing }));
+  // arms go from `from` deg to -80 deg over `ms`, after 1 s raised; returns the cuts counted
+  const throwDown = (ms, { from = 60, left = null, o = new Orchestra(stems), t0 = 0 } = {}) => {
+    for (let i = 0; i < 90; i++) { const t = i * 33, k = Math.max(0, Math.min(1, (t - 1000) / ms)), e = from + (-80 - from) * k;
+      o.update({ seen: true, yaw: 0, on: e > -60, lift: (e + 90) / 180, spread: 0, eL: left ?? e, eR: e }, t0 + t); }
+    return o;
+  };
+  ok(throwDown(200).state.jumps === 1, 'both arms thrown down in 0.2 s: one cut');
+  ok(throwDown(1500).state.jumps === 0, 'both arms lowered over 1.5 s: no cut');
+  ok(throwDown(200, { left: -80 }).state.jumps === 0, 'one arm thrown down, the other never raised: no cut');
+  ok(throwDown(200, { from: -10 }).state.jumps === 0, 'arms dropped from below the shoulders: no cut');
+  const o = throwDown(200); throwDown(200, { o, t0: 3000 });
+  ok(o.state.jumps === 1, 'a second throw 3 s later is ignored');
+  throwDown(200, { o, t0: 8000 });
+  ok(o.state.jumps === 2, '...and one 8 s later counts');
+  const still = new Orchestra(stems); for (let i = 0; i < 90; i++) still.update({ seen: true, yaw: 0, on: false, lift: 0, spread: 0, eL: -90, eR: -90 }, i * 33);
+  ok(still.state.jumps === 0, 'arms down throughout: no cut');
+
+  const j = jumpPlan(3.3, 120, 90);   // 2 s bars, 8 s phrases
+  ok(Math.abs(j.wait - 0.7) < 1e-9 && j.shift === 32, `mid-bar at 120 bpm: waits ${j.wait.toFixed(2)} s for the bar line, jumps ${j.shift} s (4 phrases)`);
+  ok(jumpPlan(4, 120, 90).wait === 0, 'on a bar line: no wait');
+  for (const [bpm, dur] of [[120, 90], [60, 120], [150, 173], [120, 10]]) { const q = jumpPlan(1, bpm, dur), bars = q.shift / q.bar;
+    ok(Math.abs(bars - Math.round(bars)) < 1e-9 && q.shift >= q.bar && q.shift < dur, `${bpm} bpm, ${dur} s: jumps ${bars} whole bars (${q.shift.toFixed(1)} s)`); }
+  const seen = new Set(); let tt = 0; for (let i = 0; i < 3; i++) { tt = (tt + jumpPlan(tt, 120, 90).shift) % 90; seen.add(tt); }
+  ok(seen.size === 3, `three cuts in a row land in three different places (${[...seen]})`);
 }

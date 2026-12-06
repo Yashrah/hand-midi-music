@@ -4,7 +4,7 @@
 // BroadcastChannel (same machine) and PeerJS (other machines), or replays a recorded take (?take=).
 
 import { Orienter, figure3d, demoFigure, fuseYaw, phoneWorld } from './orient.js';
-import { Orchestra } from './orchestrate.js';
+import { Orchestra, jumpPlan } from './orchestrate.js';
 import { Crowd } from './crowd.js';
 import { loadTrack, StemMixer, envAt } from './stems.js';
 import { createRoomView } from './roomview.js';
@@ -331,8 +331,11 @@ async function startHub() {
   bc = new BroadcastChannel('orchestra-' + ROOM);
   initHubNet();
 
+  // the cut (orchestrate.js jumps): the piece jumps ahead on the next bar line; the stems dip for a moment around it
+  let ttOff = 0, cut = null, cuts = 0;
   const step = now => {
-    const tt = Math.max(0, now - t0) / 1000 % track.duration;
+    if (cut && now >= cut.at) { ttOff = (ttOff + cut.shift) % track.duration; cut = null; }
+    const tt = (Math.max(0, now - t0) / 1000 + ttOff) % track.duration;
     for (const c of cams) { // phones did their inference already: one Orienter update per new packet
       if (!c.phone || !c.msg || c.msg === c.used) continue;
       c.used = c.msg;
@@ -376,7 +379,8 @@ async function startHub() {
         cl: [...s.lv], ppl: crowd?.n ?? 0, en: s.energy, k: s.k };
       publish(pkt);
     }
-    if (mixer && pkt) { mixer.setState({ lv: s.out, br: s.bo }); mixer.sync(tt); }
+    if (s.jumps !== cuts) { cuts = s.jumps; if (!cut) { const j = jumpPlan(tt, track.bpm, track.duration); cut = { at: now + (j.wait < 0.15 ? j.wait + j.bar : j.wait) * 1000, shift: j.shift }; } }
+    if (mixer && pkt) { mixer.setState({ lv: cut && cut.at - now < 120 ? s.out.map(() => 0) : s.out, br: s.bo }); mixer.sync(tt); }
     if (ROLE === 'solo') { curView = buildView(pkt || { lv: [], br: [] }, tt); rv.draw(curView, (now - t0) / 1000, 0.033); }
     frames++;
     if (now - fpsT > 500) { fps = Math.round(frames * 1000 / (now - fpsT)); frames = 0; fpsT = now;
