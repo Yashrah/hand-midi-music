@@ -68,13 +68,14 @@ class Duet {
     if (storm < 0 && this.gone < 0 && this.rel > 0.9 && s === 0) { this.storm = n; return this.step(n, t); }
     if (n !== this.droneAt && n > 0 && n % 12 === 0) { this.bank.release(this.drone, t, 0.5); this.droneAt = n; this.drone = this.bank.play('cello', 38, 0.5, t, this.mid, true); }
     if (storm >= STORM) return this.sever(n, t);
-    if (this.gone >= 0 && n >= this.back) { do this.cast = (this.cast + 1) % CAST.length; while (this.who.includes(this.cast)); this.who[this.gone] = this.cast; this.gone = -1; this.move++; this.m0 = n; return; } // the newcomer starts on the next step, with the new movement's gestures
+    let fresh = -1;
+    if (this.gone >= 0 && n >= this.back) { fresh = this.gone; do this.cast = (this.cast + 1) % CAST.length; while (this.who.includes(this.cast)); this.who[this.gone] = this.cast; this.gone = -1; this.move++; this.m0 = n; } // the newcomer itself starts on the next step, with the new movement's gestures
     if (storm >= 0) { const k = storm / STORM, l = ladder(bar, [69, 84]); // the storm: low strings on every step, horns, violins climbing
       this.note('cello', 36 + root % 12 + (root < 2 ? 12 : 0) - (storm % 2 ? 0 : 0), 0.5 + 0.5 * k, t, this.mid, 0.9);
       this.note('string_ensemble_1', l[Math.min(l.length - 1, storm >> 2) % l.length], 0.3 + 0.6 * k, t, this.mid, 0.9);
       if (storm % 4 === 0) for (const m of ladder(bar, [50, 62]).slice(0, 3)) this.note('french_horn', m, 0.4 + 0.5 * k, t, this.mid, 3.8); }
     this.who.forEach((c, i) => {
-      if (i === this.gone) return;
+      if (i === this.gone || i === fresh) return;
       const w = CAST[c], v = this.P[i], lad = ladder(bar, w.range), m = lad[Math.min(lad.length - 1, Math.floor(v.h * lad.length))];
       if (!(v.e > 0.25) || (s % 2 && this.last[i] === m)) return;
       this.last[i] = m;
