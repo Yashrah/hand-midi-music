@@ -61,3 +61,34 @@ for (const y of [0, 90, 180]) {
 
 // --- 4. nobody seen ---
 ok(phoneWorld(null) === null && phoneWorld(new Array(39).fill(0)) === null, 'no person / no scores -> null');
+
+// --- 5. the packet the team's phone page sends today (node-hackathon origin/main poseMsg):
+// { t: 'b', n, s, vw, vh, fov, l: person | null, p: [person, ...up to 6], fps, inf, age }, coordinates
+// divided by the video size, fov 106 deg across the longer side (ultra-wide). A pinhole picture of
+// figure3d standing X metres to the side and Z metres away, as the phone would encode it.
+function teamPacket(people, { vw = 640, vh = 480, fov = 106 } = {}) {
+  const f = Math.max(vw, vh) / 2 / Math.tan(fov * Math.PI / 360), r4 = v => Math.round(v * 1e4) / 1e4;
+  const p = people.map(({ X = 0, Z = 3, ...args }) => {
+    const { worldLandmarks: w } = figure3d(args), b = (args.yaw ?? 0) * Math.PI / 180;
+    w[0] = { x: -0.1 * Math.sin(b), y: -0.68, z: -0.1 * Math.cos(b) };
+    const back = Math.cos(b - Math.atan2(X, Z)) < -0.1, l = []; // the face is hidden when turned away from the line of sight
+    for (const i of COCO) l.push(r4((vw / 2 + f * (X + w[i].x) / (Z + w[i].z)) / vw), r4((vh / 2 + f * (w[i].y + 0.3) / (Z + w[i].z)) / vh), i === 0 && back ? 0.12 : 0.8);
+    return l;
+  });
+  return { t: 'b', n: 0, s: 'abcd1234', vw, vh, fov, l: p[0] || null, p, fps: 30, inf: 12, age: 40 };
+}
+for (const [vw, vh] of [[640, 480], [480, 640]]) for (const X of [-2, 0, 2]) for (const y of [0, 60, 90, 180, 300]) {
+  const m = teamPacket([{ X, Z: 3, yaw: y, lElev: 0, rElev: 0, lAz: 40, rAz: 40 }], { vw, vh });
+  const o = new Orienter(), st = {}; let f;
+  for (let i = 0; i < 30; i++) f = o.update(phoneWorld(m.p[0], m.vw, m.vh, st, i * 33, m.fov)?.world ?? null, null, i * 33);
+  // seen from behind (relative to the line of sight) a cold start may land on the mirror image, as in 1.
+  const beta = Math.atan2(X, 3) * 180 / Math.PI, behind = Math.cos((y - beta) * Math.PI / 180) < -0.1;
+  ok(f.seen && (ang(f.yaw, y) < 20 || (behind && ang(f.yaw, 2 * beta - y) < 20)), `team packet ${vw}x${vh}, ${X} m to the side, facing ${y}: got ${f.yaw.toFixed(0)}${behind ? ' (mirror allowed)' : ''}`);
+}
+{
+  const m = teamPacket([{ X: 2, Z: 3, yaw: 90, lElev: 0, rElev: 0, lAz: 40, rAz: 40 }]);
+  const flat = phoneWorld(m.p[0], m.vw, m.vh, {}, 0).yaw, persp = phoneWorld(m.p[0], m.vw, m.vh, {}, 0, m.fov).yaw;
+  ok(ang(persp, 90) < 10 && ang(flat, 90) > 25, `2 m off-centre facing 90: ${persp.toFixed(0)} with the packet's fov, ${flat.toFixed(0)} without`);
+  const none = teamPacket([]);
+  ok(none.l === null && none.p.length === 0 && phoneWorld(none.p?.[0] ?? none.l, none.vw, none.vh) === null, 'empty packet (l: null, p: []) -> null');
+}

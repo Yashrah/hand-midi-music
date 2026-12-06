@@ -155,7 +155,10 @@ export const PHONE = {
   shoulderRatio: 0.72, // shoulder width / torso length when square-on (0.36 m / 0.5 m)
   noseTurn: 0.06,     // nose offset (torso lengths) from the shoulder midpoint that says which way they turned
 };
-export function phoneWorld(l, vw = 1, vh = 1, st = null, nowMs = 0) {
+// fov (deg across the longer side, the packet's `fov`): the picture is a perspective view, so someone off
+// to one side by the angle beta shows shoulders cos(b - beta) / cos(beta) wide instead of cos(b). With fov
+// the bearing is solved for that and comes out relative to the lens axis, wherever they stand.
+export function phoneWorld(l, vw = 1, vh = 1, st = null, nowMs = 0, fov = 0) {
   const o = PHONE;
   if (!l || l.length < 39) return null;
   const P = i => ({ x: l[i * 3] * vw, y: l[i * 3 + 1] * vh, v: l[i * 3 + 2] });
@@ -164,14 +167,16 @@ export function phoneWorld(l, vw = 1, vh = 1, st = null, nowMs = 0) {
   const sh = { x: (lSh.x + rSh.x) / 2, y: (lSh.y + rSh.y) / 2 }, hip = { x: (lHip.x + rHip.x) / 2, y: (lHip.y + rHip.y) / 2 };
   const torso = Math.hypot(sh.x - hip.x, sh.y - hip.y);
   if (torso < 1e-6) return null;
-  const c = Math.max(-1, Math.min(1, (lSh.x - rSh.x) / (o.shoulderRatio * torso)));
-  const a = Math.acos(Math.abs(c)) * R2D;                  // 0 square-on .. 90 side-on
+  const beta = fov > 0 ? Math.atan(((sh.x + hip.x) / 2 - vw / 2) / (Math.max(vw, vh) / 2 / Math.tan(fov * D2R / 2))) : 0;
+  const c = Math.max(-1, Math.min(1, (lSh.x - rSh.x) / (o.shoulderRatio * torso) * Math.cos(beta)));
+  const a = Math.acos(Math.abs(c)) * R2D;                  // 0 square-on .. 90 side-on (to the line of sight)
   const byOrder = c > 0.15 ? 1 : c < -0.15 ? -1 : 0, byNose = nose.v >= o.noseFront ? 1 : -1;
   const side = byOrder === 0 ? byNose : byOrder === byNose ? byOrder : 0; // 1 front, -1 back, 0 unsure
-  const cands = side > 0 ? [a, 360 - a] : side < 0 ? [180 - a, 180 + a] : [a, 360 - a, 180 - a, 180 + a];
+  const bd = beta * R2D;
+  const cands = (side > 0 ? [a, 360 - a] : side < 0 ? [180 - a, 180 + a] : [a, 360 - a, 180 - a, 180 + a]).map(y => y + bd);
   const dn = (nose.x - sh.x) / torso;
   let yaw;
-  if (side > 0 && nose.v >= o.noseFront && Math.abs(dn) > o.noseTurn) yaw = dn < 0 ? a : (360 - a) % 360; // nose to image left = turned to own right
+  if (side > 0 && nose.v >= o.noseFront && Math.abs(dn) > o.noseTurn) yaw = (dn < 0 ? a : 360 - a) + bd; // nose to image left = turned to own right
   else {
     const dt = st?.t != null ? Math.min(0.5, Math.max(0, (nowMs - st.t) / 1000)) : 0;
     const ref = st?.yaw != null ? st.yaw + (st.vel || 0) * dt : side < 0 ? 180 : 0;
