@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conduct Mars</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #ddd; overflow: hidden; font: 13px/1.45 -apple-system, system-ui, sans-serif; user-select: none; }
+  #room { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+  #row { display: flex; gap: 3vw; align-items: center; }
+  canvas { display: block; background: #000; outline: 1px solid #222; }
+  #circle1, #circle2 { border-radius: 50%; }
+  body.single canvas { outline: none; border-radius: 0 !important; }
+  .lab { text-align: center; font-size: 11px; color: #889; letter-spacing: .06em; text-transform: uppercase; margin-top: 4px; }
+  body.single .lab, body.single #hud, body.single #credit { display: none; }
+  #hud { width: 330px; white-space: pre-wrap; font: 11px/1.55 ui-monospace, Menlo, monospace; color: #aeb4bd; }
+  #credit { position: fixed; left: 14px; right: 14px; bottom: 8px; font-size: 10.5px; color: #778; pointer-events: none; mix-blend-mode: difference; }
+  #start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center; padding: 24px; z-index: 5; background: radial-gradient(circle at 50% 45%, #2a1210 0, #000 70%); }
+  #start h1 { margin: 0; font-size: 26px; font-weight: 600; }
+  #start p { margin: 0; max-width: 460px; color: #bbb; }
+  .go { font: 600 15px system-ui, sans-serif; padding: 12px 26px; color: #fff; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.4); border-radius: 999px; cursor: pointer; }
+  #msg { min-height: 1.4em; color: #ccd; }
+  #hint { position: fixed; top: 12px; right: 14px; padding: 6px 12px; border-radius: 999px; background: #a3201a; color: #fff; z-index: 6; cursor: pointer; }
+  video { position: fixed; right: 10px; bottom: 30px; width: 160px; opacity: .5; transform: scaleX(-1); pointer-events: none; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<video id="video" class="hidden" playsinline muted autoplay></video>
+<div id="room">
+  <div><canvas id="ceiling"></canvas><div class="lab">ceiling: the whole orchestra, a section at each speaker</div></div>
+  <div id="row">
+    <div id="hud"></div>
+    <div><canvas id="circle1"></canvas><div class="lab" id="lab1">circle 1: percussion, harps, organ</div></div>
+    <div><canvas id="circle2"></canvas><div class="lab" id="lab2">circle 2: the section you face</div></div>
+  </div>
+</div>
+<div id="credit">Gustav Holst, "Mars, the Bringer of War" (The Planets, 1914-16). Score: OpenScore edition, transcribed by Frank Luna, Mark Pearse and Douglas Robb, CC0. Samples: strings, brass and percussion from VSCO-2 Community Edition by Versilian Studios (Sam Gossner, Simon Dalzell; CC0); woodwinds, timpani, harps and organ from the FluidR3_GM soundfont by Frank Wen (MIT), via midi-js-soundfonts.</div>
+<div id="start">
+  <h1>Conduct Mars</h1>
+  <p>The orchestra waits for you. Beat with your arms and it plays: faster hands, faster music; bigger gestures, louder; sharp or smooth changes how the notes are played. Turn to a corner and raise your arms to bring that section forward. Stop, and it holds.</p>
+  <button class="go" id="go">Start</button>
+  <div id="msg"></div>
+</div>
+<div id="hint" class="hidden">click for sound</div>
+<script type="module" src="conduct.js"></script>
+</body>
+</html>

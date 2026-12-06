@@ -46,3 +46,12 @@ A second page, `orchestrator.html`: one conductor steers a self-playing stem tra
 - `orchestrator.js` — the shell: hub clock, BroadcastChannel + PeerJS transport (`orchestra-<room>-hub`), HUD, take recording.
 Tests: `node tests/orient.test.mjs && node tests/orchestrate.test.mjs`; headless check `node tools/orch-check.mjs`.
 
+
+## Conduct Mars
+
+A third page, `conduct.html`: a visitor conducts Holst's Mars, played live from `conduct/mars.json` through
+samples in `conduct/sf/`. `?demo=1` (scripted conductor), `?mouse=1`, `&look=1..4`, `&panel=ceiling|circle1|circle2`,
+`&role=view`. README section "Conduct Mars" has the rest.
+- `conduct/gesture.js` — pose → beat, gesture size, sharpness (`GEST` thresholds; pure, `node tests/conduct.test.mjs`).
+- `conduct/player.js` — playhead that only moves while conducted, tempo, the waiting rhythm, speakers (`PLAY`, `SECTIONS`).
+- `conduct/looks.js` — the four looks on a 2D canvas; every mark is one sounding note.
