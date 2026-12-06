@@ -65,6 +65,7 @@
 
 <script type="module">
 import { CONFIG as CFG } from './config.js';   // every mapping and threshold lives there
+import { createTapestry } from './tapestry.js';
 const $ = id => document.getElementById(id);
 const video = $('video'), glc = $('gl'), ui = $('ui'), g = ui.getContext('2d'), hud = $('hud');
 // role: 'cam' (a phone in the room: tracks the body, sends it), 'view' (the computer: receives every phone,
@@ -75,6 +76,15 @@ const clean = s => (s || '').toLowerCase().replace(/[^a-z0-9-]/g, '');
 const wantRole = window.FORCE_ROLE || Q.get('role');
 let role = ['solo', 'cam', 'view', 'demo'].includes(wantRole) ? wantRole : null;
 const ROOM = clean(Q.get('room')) || 'node';
+// One link per surface of the room: &panel=ceiling | circle1 | circle2. A panel only draws: it follows the same
+// phone, makes no sound (&sound=1 overrides), and takes loudness and colours from the screen that does
+// (which publishes them through the relay). circle1 shows the nearest person, circle2 the second nearest;
+// the ceiling is a cloth woven from where everyone stands (tapestry.js).
+const PANEL = (Q.get('panel') || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const SILENT = !!PANEL && Q.get('sound') !== '1';
+const CIRCLE = PANEL.startsWith('circle') ? (PANEL === 'circle2' ? 1 : 0) : -1;
+let shared = null, tapestry = null;
+const FOLLOW = SILENT && !Q.has('look');   // a panel without a look of its own shows the one the sound screen shows
 let CAM = clean(Q.get('cam')) || 'front';                                                   // this phone's name
 const CAM_NAMES = (Q.get('cams') || 'front').split(',').map(clean).filter(Boolean);  // the phones a screen listens to
 const hubId = name => `handmusic-${ROOM}-${name}`;
@@ -918,6 +928,7 @@ function applyArm(name, now) {
   const a = arms[name], dt = a.t ? Math.min(0.2, (now - a.t) / 1000) : 0, before = a.level;
   a.t = now;
   a.level += (a.target - a.level) * (1 - Math.exp(-dt / (a.target > a.level ? CFG.smooth.attackS : CFG.smooth.releaseS)));
+  if (before < 0.3 && a.level >= 0.3 && tapestry) for (const p of players) if (p.person === person) tapestry.stitch(p.tid, 0.4 + 0.6 * a.level);
   if (before < 0.3 && a.level >= 0.3 && person.fig) { const q = figPx[name === 'Right' ? R_WR : L_WR]; ripple(q.x, q.y, 0.7); }
   if (name === 'Right' && loops.rec?.who === cur) loops.rec.frames.push({ t: now - loops.rec.t0, h: a.pitch, l: a.level, w: mixWeights().slice() });
   const lat = tap.down ? tap.lat : person.y / WID;
@@ -1215,9 +1226,12 @@ function initSim() {
 }
 
 let W = 0, H = 0, DPR = 1, GLS = 1;
+// Staying live: when frames come slower than about 40 a second the picture is drawn with fewer pixels (and with
+// more again when there is room). &res=0.5 fixes the scale.
+const perf = { scale: num('res', 1), fixed: Q.has('res'), ms: 16, at: 0, last: 0 };
 function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, 2);
-  GLS = Math.min(DPR, 1.5);   // the orb is soft, so it doesn't need full resolution
+  GLS = Math.min(DPR, 1.5) * perf.scale;   // the orb is soft, so it doesn't need full resolution
   W = innerWidth; H = innerHeight;
   ui.width = W * DPR; ui.height = H * DPR; g.setTransform(DPR, 0, 0, DPR, 0, 0);
   glc.width = Math.round(W * GLS); glc.height = Math.round(H * GLS);
@@ -1247,8 +1261,26 @@ function ripple(x, y, amp = 1) {
   if (ripples.length > 4) ripples.shift();
 }
 
+// The ceiling panel: everyone as a thread in the cloth, where they stand in the room.
+function drawTapestry(t, dt) {
+  const fresh = performance.now() - 1500;
+  tapestry.draw(players.map(p => {
+    const f = p.person.fig, hip = f && mid(f[L_HIP], f[R_HIP]), a = p.arms;
+    return { id: p.tid ||= ++drawTapestry.ids, present: p.person.present && !!f && (role === 'demo' || p.poseAt > fresh), z: p.person.z, y: p.person.y,
+      level: Math.max(a.Right.level, a.Left.level), band: p.band.idx, pitch: Math.max(a.Right.pitch, a.Left.pitch),
+      wr: f ? [L_WR, R_WR].map(i => f[i].v >= SEEN ? [f[i].x - hip.x, f[i].y - hip.y] : null) : [] };
+  }), t, dt, { level, colA: [...colA], colB: [...colB] });
+}
+drawTapestry.ids = 0;
 function frame(now) {
   requestAnimationFrame(frame);
+  if (perf.last && now - perf.last < 250) perf.ms += (now - perf.last - perf.ms) * 0.05;
+  perf.last = now;
+  if (!perf.fixed && role !== 'cam' && !tapestry && now - perf.at > 3000) {
+    const s = perf.ms > 26 ? Math.max(0.5, perf.scale * 0.8) : perf.ms < 18 && perf.scale < 1 ? Math.min(1, perf.scale * 1.15) : perf.scale;
+    perf.at = now;
+    if (s !== perf.scale) { perf.scale = s; perf.ms = 20; resize(); }
+  }
   if (role === 'cam') { drawUI(); return; }   // the phone saves its GPU for tracking
   const t = now / 1000, m = Math.min(W, H);
   // audio level -> orb size
@@ -1263,20 +1295,25 @@ function frame(now) {
   const hue = 225 + harmony.shown * 130 + 10 * Math.sin(t * 0.2);
   const tgt = [hsl(hue % 360, 0.95, 0.56), hsl((hue + 60) % 360, 0.9, 0.6)];
   ['Right', 'Left'].forEach((k, i) => { const n = voices[k]?.mainNote(); if (arms[k].level > 0.15 && n != null) tgt[i] = hsl(noteHue(n), 0.95, 0.56); });
+  const live = SILENT && shared && now - shared.at < 1500;
+  if (live) { level = lerp(level, shared.lv, 0.3); tgt[0] = shared.a; tgt[1] = shared.b; }
+  else if (SILENT) level = lerp(level, clamp01(Math.max(...players.map(p => Math.max(p.arms.Right.level, p.arms.Left.level)))), 0.1);   // nobody plays the sound: move with the arms
   for (let i = 0; i < 3; i++) { colA[i] = lerp(colA[i], tgt[0][i], 0.08); colB[i] = lerp(colB[i], tgt[1][i], 0.08); }
+  if (tapestry) { drawTapestry(t, Math.min(0.05, (now - (frame.last || now)) / 1000)); frame.last = now; drawUI(); return; }
 
   // the person's body pushes out of the orb, a little to the side they stand on
-  const S = 0.15 * m, look0 = LOOKS[lookIdx];
+  const S = (CIRCLE >= 0 ? 0.21 : 0.15) * m, look0 = LOOKS[lookIdx];
+  const pick = CIRCLE >= 0 ? players[Math.min(CIRCLE, players.length - 1)] : null;   // a circle shows one person
   // everyone is drawn: the nearest few (people.mains) full size, the rest smaller and fainter the further away they are
   const PC = CFG.people, thick = (look0.liquid ? 0.8 : 1.3) * S / m, near0 = players[0].near || 1;
   segBuf.fill(9); handBuf.fill(0);
   players.forEach((p, n) => {
     const pp = p.person, f = p.figPx, main = n < PC.mains, rel = clamp01((p.near || 0) / near0);
-    p.vis = lerp(p.vis, pp.present && pp.fig ? 1 : 0, 0.1);
-    p.size = lerp(p.size ?? 1, main ? 1 : lerp(PC.backSize[0], PC.backSize[1], rel), 0.06);
-    p.glow = lerp(p.glow ?? 1, main ? 1 : lerp(PC.backGlow[0], PC.backGlow[1], rel), 0.06);
+    p.vis = lerp(p.vis, pp.present && pp.fig && (!pick || p === pick) ? 1 : 0, 0.1);
+    p.size = lerp(p.size ?? 1, main || pick ? 1 : lerp(PC.backSize[0], PC.backSize[1], rel), 0.06);
+    p.glow = lerp(p.glow ?? 1, main || pick ? 1 : lerp(PC.backGlow[0], PC.backGlow[1], rel), 0.06);
     if (pp.fig) {
-      const Sp = S * p.size, cx = W * (0.5 + PC.spread * (pp.y / WID * 2 - 1)), cy = H * 0.56 + (S - Sp) * 0.7;
+      const Sp = S * p.size, cx = W * (0.5 + (pick ? 0 : PC.spread) * (pp.y / WID * 2 - 1)), cy = H * 0.56 + (S - Sp) * 0.7;
       pp.fig.forEach((v, i) => { const q = f[i]; q.x = lerp(q.x, cx + v.x * Sp, 0.5); q.y = lerp(q.y, cy + v.y * Sp, 0.5); q.v = v.v; });
     }
     if (n >= NFIG) return;
@@ -1287,7 +1324,7 @@ function frame(now) {
     });
     handBuf.set([thick * p.size, p.vis * p.glow, 0.6 + 0.8 * Math.max(p.arms.Right.level, p.arms.Left.level)], n * 3);
   });
-  bodyVis = players[0].vis;
+  bodyVis = (pick || players[0]).vis;
   ripBuf.fill(0);
   ripples.forEach((r, i) => ripBuf.set([r.x, r.y, (now - r.t0) / 1000, r.amp], i * 4));
 
@@ -1298,11 +1335,11 @@ function frame(now) {
   }
   // the wrists stir the water as they move, and radiate rings of their own: the more an arm moves, the stronger
   [['Right', R_WR], ['Left', L_WR]].forEach(([k, wi], hi) => {
-    const q = figPx[wi], on = bodyVis > 0.5 && q.v >= SEEN, pv = wristPrev[hi];
+    const q = (pick || players[0]).figPx[wi], on = bodyVis > 0.5 && q.v >= SEEN, pv = wristPrev[hi];
     if (on && pv) { const sp = Math.hypot(q.x - pv.x, q.y - pv.y) / m; if (sp > 0.002) splash(q.x, q.y, 0.022, Math.min(sp * 5, 0.35) * (look.rings ? 0.4 : 1)); }
     wristPrev[hi] = on ? { x: q.x, y: q.y } : null;
     const [gx, gy] = toGL(q.x, q.y);
-    hpBuf.set([gx, gy, on ? bodyVis * (0.25 + 0.75 * arms[k].level) : 0], hi * 3);
+    hpBuf.set([gx, gy, on ? bodyVis * (0.25 + 0.75 * (pick || players[0]).arms[k].level) : 0], hi * 3);
   });
   if (tap.down) {   // playing by touch: the finger is the right hand
     splash(tap.x, tap.y, 0.02, 0.2);
@@ -1614,12 +1651,13 @@ async function initRelay() {
     const count = () => { relay.up = relay.clients.filter(x => x.connected).length; };
     c.on('connect', () => {   // the phone listens for pings, a screen for each phone's frames and ping answers
       count();
-      c.subscribe(role === 'cam' ? relayTopic(CAM, 'p') : CAM_NAMES.flatMap(n => [relayTopic(n, 'b'), relayTopic(n, 'q')]));
+      c.subscribe(role === 'cam' ? relayTopic(CAM, 'p') : [...CAM_NAMES.flatMap(n => [relayTopic(n, 'b'), relayTopic(n, 'q')]), ...(SILENT ? [relayTopic('state', 's')] : [])]);
     });
     c.on('close', count); c.on('error', e => console.warn('relay', url, e?.message));
     c.on('message', (topic, payload) => {
       let d; try { d = JSON.parse(payload.toString()); } catch (e) { return; }
       const name = topic.split('/')[2];
+      if (d.t === 's') { if (SILENT) { shared = { ...d, at: performance.now() }; if (FOLLOW && d.look != null && d.look !== lookIdx) fadeLook(d.look); } return; }
       if (role === 'cam') { if (d.t === 'p') c.publish(relayTopic(CAM, 'q'), JSON.stringify({ t: 'q', ts: d.ts, to: d.from }), { qos: 0 }); return; }
       const h = hubs[name] ||= { status: 'looking for phone…', rtt: null, lastRx: 0, lastSeq: -1, remote: null };
       if (d.t === 'q') { if (d.to === relay.id && !h.conn?.open) h.rtt = ema(h.rtt, performance.now() - d.ts, 0.3); return; }
@@ -1629,6 +1667,8 @@ async function initRelay() {
     relay.clients.push(c);
   }
   if (role === 'view') setInterval(() => { for (const n of CAM_NAMES) relaySend(n, 'p', { t: 'p', ts: performance.now(), from: relay.id }); }, 1000);
+  // the screen with the sound tells the panels how loud it is and which colours the harmony has
+  if (role === 'view' && !SILENT) setInterval(() => relaySend('state', 's', { t: 's', lv: +level.toFixed(3), a: [...colA].map(v => +v.toFixed(3)), b: [...colB].map(v => +v.toFixed(3)), k: harmony.key, look: lookIdx }), 100);
 }
 
 function initViewNet() {
@@ -1871,6 +1911,7 @@ async function start(chosen, camName) {
       // Never wait on this: without a tap or key press the browser may keep audio suspended (see unlockAudio).
       ctx.resume().catch(() => {});
       players.forEach(giveVoices);
+      if (SILENT) analyser.disconnect();   // a panel is heard nowhere: the screen with the sound plays
     }
     if (role === 'solo' || role === 'cam') {
       msg.textContent = 'Requesting camera…';
@@ -1966,7 +2007,14 @@ function setLook(i) {
   $('lookBtn').textContent = 'Look: ' + LOOKS[lookIdx].name;
   document.body.classList.toggle('dark', isDark() && role !== 'cam');
 }
-$('lookBtn').onclick = () => setLook(lookIdx + 1);
+// A change of look dips through the ground colour and back, so a screen never cuts.
+let fading = 0;
+function fadeLook(i) {
+  if (fading) return;
+  glc.style.transition = 'opacity 0.45s'; glc.style.opacity = 0;
+  fading = setTimeout(() => { setLook(i); glc.style.opacity = 1; fading = 0; }, 470);
+}
+$('lookBtn').onclick = () => fadeLook(lookIdx + 1);
 setLook(lookIdx);
 $('statsBtn').onclick = () => {
   showStats = !showStats;
@@ -1974,7 +2022,15 @@ $('statsBtn').onclick = () => {
   hud.classList.toggle('hidden', !showStats);
 };
 // &stats=0 starts with the stats hidden; &ui=0 also hides the buttons and all labels (for a TV nobody can tap)
-const CLEAN = Q.get('ui') === '0';
+const CLEAN = Q.get('ui') === '0' || (!!PANEL && Q.get('ui') !== '1');
+if (PANEL && !Q.has('stats') && showStats) $('statsBtn').click();
+if (SILENT) $('hint').style.display = 'none';
+if (PANEL === 'ceiling') try {
+  const cv = document.createElement('canvas'); cv.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:1';
+  glc.after(cv); ui.style.zIndex = 2; ui.style.position = 'fixed';
+  tapestry = createTapestry(cv, { len: LEN, wid: WID, ground: Q.get('ground') || 'dark', memory: num('memory', 90), barMs: BAR_MS, res: num('res', 1) });
+  document.body.classList.add('dark');
+} catch (e) { console.error(e); }
 if ((CLEAN || Q.get('stats') === '0') && showStats) $('statsBtn').click();
 if (CLEAN) $('bar').style.display = 'none';
 
