@@ -34,12 +34,13 @@ export async function loadScore(url) {
 }
 
 export class Player {
-  constructor(ctx, score, { sf = 'conduct/sf', speakers = 'auto' } = {}) {
-    this.ctx = ctx; this.score = score; this.sf = sf; this.banks = new Map();
+  constructor(ctx, score, { sf = 'conduct/sf', speakers = 'auto', silent = false } = {}) {
+    // silent: no sound is made and the piece runs on the page's clock (a suspended context has none)
+    this.ctx = ctx; this.silent = silent; this.score = score; this.sf = sf; this.banks = new Map();
     this.quad = ctx.destination.maxChannelCount >= 4 && speakers !== 2;
     this.beat = 0; this.idx = 0; this.rate = 0; this.go = false; this.holding = true; this.restT = 0;
     this.c = { ratio: 1, dyn: 0.5, art: 0, lv: SECTIONS.map(() => 0.55) };
-    this.live = new Set(); this.pending = []; this.onNote = null; this.holdBeat = 0; this.lastT = null; this.voices = 0;
+    this.live = new Set(); this.held = []; this.carry = []; this.pending = []; this.onNote = null; this.holdBeat = 0; this.lastT = null; this.voices = 0;
     this.act = SECTIONS.map(() => 0);
     const comp = () => { const c = ctx.createDynamicsCompressor(); c.threshold.value = -16; c.knee.value = 14; c.ratio.value = 4; c.attack.value = 0.004; c.release.value = 0.25; return c; };
     const ir = this.impulse(2.2);
@@ -79,30 +80,47 @@ export class Player {
     return done;
   }
   seek(bar) { const b = Math.max(0, Math.min(this.score.bars.length - 1, bar)); this.beat = this.score.bars[b]; this.reindex(); this.release(0.1); }
-  reindex() { const N = this.score.notes; let i = 0; while (i < N.length && N[i][0] < this.beat - 1e-6) i++; this.idx = i; }
+  reindex() { const N = this.score.notes; let i = 0; this.carry = [];
+    while (i < N.length && N[i][0] < this.beat - 1e-6) { if (N[i][0] + N[i][1] > this.beat + 0.5) this.carry.push(N[i]); i++; }
+    this.idx = i; }
   get bar() { return this.score.barOf(this.beat); }
   get ended() { return this.beat >= this.score.beats; }
   set(c) { Object.assign(this.c, c); }
   // let go of everything that is sounding
-  release(tau = 0.3) { const t = this.ctx.currentTime; for (const v of this.live) { try { v.g.gain.cancelScheduledValues(t); v.g.gain.setTargetAtTime(0, t, tau); v.s.stop(t + tau * 6); } catch {} } this.live.clear(); }
+  release(tau = 0.3) { this.held.length = 0; const t = this.ctx.currentTime; for (const v of this.live) { try { v.g.gain.cancelScheduledValues(t); v.g.gain.setTargetAtTime(0, t, tau); v.s.stop(t + tau * 6); } catch {} } this.live.clear(); }
 
-  voice(name, midi, t, len, amp, bus, attack, release) {
-    const bank = this.banks.get(name); if (!bank?.size) return;
+  voice(name, midi, t, len, amp, bus, attack, release, endBeat = null) {
+    const bank = this.banks.get(name); if (!bank?.size || this.silent) return null;
     let key = null, bd = 1e9; for (const k of bank.keys()) { const d = Math.abs(k - midi); if (d < bd) { bd = d; key = k; } }
     const c = this.ctx, s = c.createBufferSource(), g = c.createGain(), buf = bank.get(key), rate = 2 ** ((midi - key) / 12);
     s.buffer = buf; s.playbackRate.value = rate;
     const plucked = PLUCKED.has(name);
     if (!plucked && len * rate > buf.duration * 0.6) { s.loop = true; s.loopStart = buf.duration * 0.3; s.loopEnd = buf.duration * 0.75; }
     const end = t + (plucked ? Math.max(len, 0.9) : len);
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(amp, t + attack); g.gain.setTargetAtTime(0, Math.max(end, t + attack), release);
-    s.connect(g).connect(bus); s.start(t, plucked ? 0 : 0.02); s.stop(end + release * 7);
-    const v = { s, g }; this.live.add(v); this.voices++;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(amp, t + attack);
+    s.connect(g).connect(bus); s.start(t, plucked ? 0 : 0.02);
+    const v = { s, g, release }; this.live.add(v); this.voices++;
     s.onended = () => { this.live.delete(v); this.voices--; };
+    if (endBeat == null) this.end(v, Math.max(end, t + attack));
+    else { v.endBeat = endBeat; this.held.push(v); }           // a long note ends where the score says, whatever the tempo does meanwhile
+    return v;
+  }
+  end(v, at) { try { v.g.gain.setTargetAtTime(0, at, v.release); v.s.stop(at + v.release * 7); } catch {} }
+  // sound one note of the score from beat b for d beats
+  sound(n, b, d, now, spb) {
+    const [, , midi, inst, sec, level, flags, cnt] = n, c = this.c, S = this.score;
+    const t = Math.max(now + 0.005, now + (b - this.beat) * spb), name = S.instruments[inst], plucked = PLUCKED.has(name);
+    const short = flags & 1 ? 0.5 : flags & 16 ? 1 : 1 - 0.5 * c.art;               // staccato, tenuto, or as the hands say
+    const len = Math.max(0.07, d * spb * (plucked ? 1 : short));
+    const amp = Math.pow(level, 1.5) * (GAIN[name] ?? 1) * Math.sqrt(cnt) * (flags & 2 ? 1 + 0.3 * c.art : 1) * 0.6;
+    const attack = plucked ? 0.003 : Math.min(len * 0.5, ATTACK[sec] * (1 - 0.75 * c.art));
+    this.voice(name, midi, t, len, amp, this.bus[sec].g, attack, plucked ? 0.25 : 0.05 + 0.07 * (1 - c.art), !plucked && d > 1.5 ? b + d * short : null);
+    this.pending.push({ t, sec, midi, level, dur: len, inst: name, flags, n: cnt, hold: 0 });
   }
 
   // call often (a 25 ms timer). Advances the playhead and schedules what comes due.
   tick() {
-    const now = this.ctx.currentTime, dt = this.lastT == null ? 0 : Math.min(0.25, now - this.lastT), o = PLAY, S = this.score, c = this.c;
+    const now = this.silent ? performance.now() / 1000 : this.ctx.currentTime, dt = this.lastT == null ? 0 : Math.min(0.25, now - this.lastT), o = PLAY, S = this.score, c = this.c;
     this.lastT = now;
     const go = this.go && !this.ended, bps = S.bpmAt(this.beat) / 60;
     if (go && this.holding) {                // the conductor is back: take the bar from its start
@@ -120,18 +138,12 @@ export class Player {
     this.bus.forEach((b, i) => { b.g.gain.setTargetAtTime(this.gains[i] * 0.95, now, 0.08); b.fl.frequency.setTargetAtTime(1100 * 2 ** (3.6 * clamp01(0.25 + 0.75 * c.dyn)), now, 0.1); });
 
     if (this.rate > 0) {
-      const from = this.beat; this.beat += this.rate * dt;
+      this.beat += this.rate * dt;
       const horizon = this.beat + this.rate * o.look, N = S.notes, spb = 1 / this.rate;
-      while (this.idx < N.length && N[this.idx][0] < horizon) {
-        const [b, d, midi, inst, sec, level, flags, n] = N[this.idx++];
-        const t = Math.max(now + 0.005, now + (b - this.beat) * spb), name = S.instruments[inst], plucked = PLUCKED.has(name);
-        const short = flags & 1 ? 0.5 : flags & 16 ? 1 : 1 - 0.5 * c.art;               // staccato, tenuto, or as the hands say
-        const len = Math.max(0.07, d * spb * (plucked ? 1 : short));
-        const amp = Math.pow(level, 1.5) * (GAIN[name] ?? 1) * Math.sqrt(n) * (flags & 2 ? 1 + 0.3 * c.art : 1) * 0.6;
-        const attack = plucked ? 0.003 : Math.min(len * 0.5, ATTACK[sec] * (1 - 0.75 * c.art));
-        this.voice(name, midi, t, len, amp, this.bus[sec].g, attack, plucked ? 0.25 : 0.05 + 0.07 * (1 - c.art));
-        this.pending.push({ t, sec, midi, level, dur: len, inst: name, flags, n, hold: 0 });
-      }
+      for (const n of this.carry) this.sound(n, this.beat, n[0] + n[1] - this.beat, now, spb);   // notes already sounding where the playhead landed
+      this.carry.length = 0;
+      while (this.idx < N.length && N[this.idx][0] < horizon) { const n = N[this.idx++]; this.sound(n, n[0], n[1], now, spb); }
+      this.held = this.held.filter(v => { if (v.endBeat >= horizon) return true; this.end(v, Math.max(now, now + (v.endBeat - this.beat) * spb)); return false; });
     } else if (this.holding) {
       this.holdT ??= now;
       // waiting: the ostinato, very quietly, on the bass note of the bar the piece stopped in

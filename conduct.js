@@ -70,7 +70,7 @@ async function startHub() {
   $('go').disabled = true;
   ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
   score = await loadScore('conduct/mars.json');
-  player = new Player(ctx, score, { speakers: Q.get('speakers') === '2' ? 2 : 'auto' });
+  player = new Player(ctx, score, { speakers: Q.get('speakers') === '2' ? 2 : 'auto', silent: !AUDIO });
   if (!AUDIO) ctx.suspend();
   await player.loadSamples((a, b) => { $('msg').textContent = `loading instruments ${a}/${b}`; });
   player.seek(START_BAR);
