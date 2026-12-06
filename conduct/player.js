@@ -138,12 +138,12 @@ export class Player {
   }
   end(v, at) { try { v.g.gain.setTargetAtTime(0, at, v.release); v.s.stop(at + v.release * 7); } catch {} }
   // sound one note of the score from beat b for d beats
-  sound(n, b, d, now, spb) {
+  sound(n, b, d, now, spb, carried = false) {
     const [, , midi, inst, sec, level, flags, cnt] = n, c = this.c, S = this.score;
     const t = Math.max(now + 0.005, now + (b - this.beat) * spb), name = S.instruments[inst];
     const short = flags & 1 ? 0.5 : flags & 16 ? 1 : 1 - 0.5 * c.art;               // staccato, tenuto, or as the hands say
     const pk = this.pick(name, flags, d * spb * short), plucked = pk.once;
-    if (!this.banks.get(pk.key)?.length) return;                                    // no recording of it: no sound, so no picture either
+    if (!this.banks.get(pk.key)?.length || (carried && plucked)) return;            // nor is a struck or plucked note struck again when the playhead lands inside it                                    // no recording of it: no sound, so no picture either
     const len = Math.max(0.07, d * spb * (plucked ? 1 : short));
     const amp = Math.pow(level, 1.5) * pk.gain * Math.sqrt(cnt) * (flags & 2 ? 1 + 0.3 * c.art : 1) * 0.6;
     const attack = plucked ? 0.003 : Math.min(len * 0.5, ATTACK[sec] * (1 - 0.75 * c.art));
@@ -173,7 +173,7 @@ export class Player {
     if (this.rate > 0) {
       this.beat += this.rate * dt;
       const horizon = this.beat + this.rate * o.look, N = S.notes, spb = 1 / this.rate;
-      for (const n of this.carry) this.sound(n, this.beat, n[0] + n[1] - this.beat, now, spb);   // notes already sounding where the playhead landed
+      for (const n of this.carry) this.sound(n, this.beat, n[0] + n[1] - this.beat, now, spb, true);   // notes already sounding where the playhead landed
       this.carry.length = 0;
       while (this.idx < N.length && N[this.idx][0] < horizon) { const n = N[this.idx++]; this.sound(n, n[0], n[1], now, spb); }
       this.held = this.held.filter(v => { if (v.endBeat >= horizon) return true; this.end(v, Math.max(now, now + (v.endBeat - this.beat) * spb)); return false; });
