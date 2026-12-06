@@ -24,7 +24,7 @@ export class Baton {
     this.last = null; this.energy = 0; this.moving = false; this.stillT = 0; this.ticks = []; this.ictusN = 0;
     this.size = 0; this.sharp = 0;
   }
-  // yaw: the facing Orienter settled on (deg). It ignores the tracker's left/right swaps, so use it when there is one.
+  // yaw: the facing Orienter settled on (deg). It ignores the tracker's left/right swaps, so pass it when there is one.
   update(world, nowMs, yaw = null) {
     const o = this.o;
     const out = { moving: this.moving, bpm: 0, size: this.size, sharp: this.sharp, energy: this.energy, ictus: this.ictusN, hands: null };
@@ -33,19 +33,23 @@ export class Baton {
     this.last = nowMs;
     const mid = { x: (world[11].x + world[12].x) / 2, y: (world[11].y + world[12].y) / 2, z: (world[11].z + world[12].z) / 2 };
     let top = 0;
-    let ax, az;
-    if (yaw != null) { ax = Math.cos(yaw * Math.PI / 180); az = -Math.sin(yaw * Math.PI / 180); }
-    else { const sx = world[11].x - world[12].x, sz = world[11].z - world[12].z, sl = Math.hypot(sx, sz) || 1; ax = sx / sl; az = sz / sl; }
+    // the shoulders give the body's frame with no lag; the settled facing only says when they are swapped
+    const sx = world[11].x - world[12].x, sz = world[11].z - world[12].z, sl = Math.hypot(sx, sz) || 1;
+    let ax = sx / sl, az = sz / sl;
+    if (yaw != null && ax * Math.cos(yaw * Math.PI / 180) - az * Math.sin(yaw * Math.PI / 180) < -0.5) { ax = -ax; az = -az; }
     // in the body's own frame (x along the shoulders, z out in front), so turning on the spot is not arm movement
     const P = [15, 16].map(wi => { const w = world[wi], dx = w.x - mid.x, dz = w.z - mid.z; return { x: dx * ax + dz * az, y: w.y - mid.y, z: dz * ax - dx * az, vis: w.visibility ?? 1 }; });
     // the tracker swapping left and right: each wrist lands where the other one was. Keep each hand with its own wrist.
     const [a0, a1] = this.h.map(H => H.p), d = (p, q) => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
     if (a0 && a1 && d(P[0], a1) + d(P[1], a0) + 0.1 < d(P[0], a0) + d(P[1], a1)) P.reverse();
     out.hands = [];
-    P.forEach((p, k) => {
+    P.forEach((raw, k) => {
       const H = this.h[k];
-      out.hands.push(p);
-      if (p.vis < 0.4) { H.p = null; H.sp *= 0.8; return; }
+      out.hands.push(raw);
+      if (raw.vis < 0.4) { H.p = null; H.raw = []; H.sp *= 0.8; return; }
+      // median of the last three poses: one misplaced wrist in one frame is not a gesture
+      (H.raw ??= []).push(raw); if (H.raw.length > 3) H.raw.shift();
+      const med = q => H.raw.map(r => r[q]).sort((a, b) => a - b)[H.raw.length >> 1], p = { x: med('x'), y: med('y'), z: med('z') };
       if (H.p) {
         const a = ease(dt, 0.05);
         for (const q of ['x', 'y', 'z']) H.v[q] += ((p[q] - H.p[q]) / dt - H.v[q]) * a;

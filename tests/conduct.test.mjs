@@ -32,4 +32,10 @@ for (const t of [8, 18, 26, 35, 43, 52, 60]) console.log(t, Object.fromEntries([
     if (i % 40 > 36) for (const [l, r] of [[11, 12], [13, 14], [15, 16], [23, 24]]) [w[l], w[r]] = [w[r], w[l]];
     const f3 = o3.update(w, p.landmarks, i * 33); moved ||= b3.update(w, i * 33, f3.yaw).moving; }
   assert(!moved, 'a left/right swap does not start the piece'); }
+// a fast turn with still arms, and one misplaced wrist in one frame, are not conducting
+{ const b4 = new Baton(), o4 = new Orienter(); let moved = false;
+  for (let i = 0; i < 90; i++) { const t = i / 30, p = figure3d({ yaw: (Math.min(1, t) * 180) % 360, lElev: 10, rElev: 10, lAz: 35, rAz: 35 }), w = p.worldLandmarks;
+    if (i === 70) w[15] = { ...w[15], x: w[15].x + 0.8, y: w[15].y - 0.5 };
+    const f4 = o4.update(w, p.landmarks, t * 1000); moved ||= b4.update(w, t * 1000, f4.yaw).moving; }
+  assert(!moved, 'a fast turn or a one-frame glitch does not start the piece'); }
 console.log('conduct ok');
