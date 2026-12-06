@@ -41,8 +41,9 @@ export class CamVisitor {
     const sh = mid(P(1), P(2)), hip = mid(P(7), P(8)), torso = Math.hypot(sh.x - hip.x, sh.y - hip.y);
     if (!(torso > 1)) return;
     const dt = Math.max(0.01, (now - this.at) / 1000), wr = [P(5), P(6)];
+    const rel = wr.map(w => ({ x: w.x - hip.x, y: w.y - hip.y })); // wrist against the hips, so walking with still hands is not a gesture
     const height = w => Math.max(0, Math.min(1, ((hip.y - w.y) / torso + 0.1) / 2.2));
-    const speed = wr.map((w, i) => this.prev && dt < 0.5 ? Math.hypot(w.x - this.prev[i].x, w.y - this.prev[i].y) / torso / dt : 0);
+    const speed = rel.map((w, i) => this.prev && dt < 0.5 ? Math.hypot(w.x - this.prev[i].x, w.y - this.prev[i].y) / torso / dt : 0);
     const move = speed.map(s => Math.max(0, Math.min(1, (s - 0.4) / 2.5)));
     const lead = move[1] >= move[0] ? 1 : 0, old = this.v;
     const e = Math.max(move[lead], old ? old.e * Math.pow(0.2, dt) : 0); // quick to rise, about half a second to fall
@@ -52,7 +53,7 @@ export class CamVisitor {
     const k = old ? 0.25 : 1, x = across * this.room, y = depth * this.room;
     this.v = { x: old ? old.x + (x - old.x) * k : x, y: old ? old.y + (y - old.y) * k : y,
       hL: height(wr[0]), hR: height(wr[1]), h: height(wr[lead]), e, phase: 'camera' };
-    this.fps += ((1 / dt) - this.fps) * 0.1; this.prev = wr; this.at = now;
+    this.fps += ((1 / dt) - this.fps) * 0.1; this.prev = rel; this.at = now;
   }
   // the visitor while the phone sees someone; when it loses them they count as in the centre, so every corner goes back to its loop
   get(now = performance.now()) {
