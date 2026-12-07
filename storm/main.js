@@ -74,7 +74,7 @@ addEventListener('pointerdown', startAudio); addEventListener('keydown', startAu
 const live = [];           // strikes still on screen
 let strikes = 0, intensity = 0, cover = 0, simT = 0;
 const STAGE = { cloud: 18, rain: 12, upS: 12, downS: 18 };   // cloud and rain (grid averages) that count as a full storm; seconds to follow up and down
-const swirl = [0.5, 0.5, 0];   // the banded storm: its middle (grid 0..1, follows the cloud slowly) and how far the bands have turned (drawing only)
+const swirl = [0.5, 0.5, 0];   // the banded storm: the cloud's middle (grid 0..1, followed slowly) and how far the bands have moved across (drawing only)
 function addStrike(s, own) {
   s.born = simT; live.push(s); strikes++;
   if (live.length > 4) live.shift();
