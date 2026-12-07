@@ -114,36 +114,31 @@ float wide(vec2 p){
   vec4 h = texture(uThermo, clamp(p, 0., 1.));
   return (s + 2. * (h.z + .35 * h.w)) / 10.;
 }
-// The mature storm, drawing only: long curved bands wound round the storm's middle like a hurricane's rain bands,
-// each with a sharp dark leading edge on its outer side, smooth stacked tiers just behind it (a shelf cloud's layers)
-// and a lumpy underside further back. 'swirl' = the middle (grid 0..1) and how far the bands have turned.
-// Returns the band's thickness (about 0..1.6); 'edge' is 1 right at a leading edge.
-const float ARMS = 2., PITCH = 1.7;
-float bandArm(float th, float r, vec2 pa, out float face){
-  float u = ARMS * th / 6.2832 + PITCH * log(r + .12) - swirl.z;
-  // no two bands the same width, and the edges scallop
-  u += .40 * (cfbm(pa * 1.1 + 5.) - .5) + .11 * (cfbm(pa * 4.3 + 13.) - .5) + .03 * (cfbm(pa * 14. + 2.) - .5);
-  float k = floor(u), e = 1. - fract(u);                            // e: 0 at the leading edge, 1 at the back of the band
-  float along = th * 1.6; vec2 kk = vec2(k * 17.3, k * 5.1);
-  float len = smoothstep(.2, .55, noise(vec2(along * 1.2, 0.) + kk) + .3 * swirl.w);        // bands are long arcs, not closed rings
-  float rise = mix(.15, 1., smoothstep(0., .10, e)), fall = mix(.42, 1., smoothstep(1., .5, e));   // a lighter gap ahead of each edge
-  float tiers = .5 + .5 * cos(e * 6.2832 * 4. + 3. * noise(vec2(along * 2., 3.) + kk));              // shelves stacked behind the edge
-  float streak = smoothstep(.25, .75, noise(vec2(e * 19., along * 1.3) + kk)) * .6 + smoothstep(.25, .75, noise(vec2(e * 47., along * 2.7) + kk.yx)) * .4;   // fine lines along the band
-  float laminar = smoothstep(.5, .1, e);                                                    // smooth near the edge, torn up behind
-  float lumps = smoothstep(.3, .7, cfbm(pa * 4.5 + vec2(k * 3.1, time * .012))) * .65 + smoothstep(.3, .7, cfbm(pa * 12. - time * .02)) * .35;
-  float prof = min(rise, fall) * (.45 + 1.1 * exp(-e * 2.4));
-  prof *= mix(.2 + 1.6 * lumps, .55 + .35 * tiers + .6 * streak, laminar);
-  face = smoothstep(0., .08, e) * smoothstep(.34, .08, e) * len;
-  return prof * (.3 + .7 * len);
-}
+// The mature storm, drawing only, as someone looking up would see it: the room is under one part of a storm far bigger
+// than it, so its bands cross the ceiling as long, gently curved, broken arcs (the storm's middle is off beyond a corner).
+// Each arc has a darker leading edge with a little smooth shelf behind it, then a torn, lumpy underside.
+// 'swirl' = the middle of the cloud (grid 0..1, nudges the arcs) and how far the bands have moved outward.
+// Returns the band's thickness (about 0..1.6); 'face' is 1 right at a leading edge.
+const float WIDTH = .62; const vec2 AWAY = vec2(-1.5, -1.9);
 float bands(vec2 pa, out float face){
-  vec2 d = pa - vec2(swirl.x * aspect, swirl.y);
-  d += (vec2(cfbm(pa * .7 + 3.), cfbm(pa * .7 + 41.)) - .5) * .22;
-  float r = length(d), th = atan(d.y, d.x), f1, f2;
-  // atan jumps at th = ±pi; a second copy with its jump on the other side is blended in there
-  float a = bandArm(th, r, pa, f1), b = bandArm(atan(-d.y, -d.x) + 3.14159, r, pa, f2), w = smoothstep(-.6, .6, cos(th));
-  face = mix(f2, f1, w);
-  return mix(b, a, w) * mix(.45, 1., smoothstep(.03, .16, r));    // a thinner patch at the very middle
+  vec2 d = pa - (vec2(swirl.x * aspect, swirl.y) + AWAY);
+  d += (vec2(cfbm(pa * .55 + 3.), cfbm(pa * .55 + 41.)) - .5) * 1.1 + (vec2(cfbm(pa * 1.7 + 9.), cfbm(pa * 1.7 + 23.)) - .5) * .35;   // the arcs wander
+  float r = length(d), th = atan(d.y, d.x);
+  float u = r / WIDTH - swirl.z;
+  // no two bands the same width, and the edges scallop and tear
+  u += .55 * (cfbm(pa * 1.1 + 5.) - .5) + .22 * (cfbm(pa * 3.7 + 13.) - .5) + .09 * (cfbm(pa * 11. + 2.) - .5);
+  float k = floor(u), e = 1. - fract(u);                            // e: 0 at the leading edge, 1 at the back of the band
+  float along = th * 5.; vec2 kk = vec2(k * 17.3, k * 5.1);
+  float len = smoothstep(.25, .6, .6 * noise(vec2(along * 1.1, 0.) + kk) + .4 * cfbm(pa * 1.9 + kk) + .25 * swirl.w);   // each arc is in pieces
+  float rise = mix(.2, 1., smoothstep(0., .12, e)), fall = mix(.45, 1., smoothstep(1., .45, e));   // a lighter gap ahead of each edge
+  float shelf = .5 + .5 * cos(e * 6.2832 * 3. + 4. * noise(vec2(along * 1.5, 3.) + kk));    // a tier or two just behind the edge
+  float laminar = smoothstep(.3, .05, e) * smoothstep(.35, .65, noise(vec2(along * .9, 7.) + kk));   // smooth only in stretches of the edge
+  float lumps = smoothstep(.25, .75, cfbm(pa * 3.1 + vec2(k * 3.1, time * .012))) * .55 + smoothstep(.3, .7, cfbm(pa * 8. - time * .02)) * .3
+              + (1. - abs(2. * cfbm(pa * 17. + 4.) - 1.)) * .15;
+  float prof = min(rise, fall) * (.5 + 1.0 * exp(-e * 2.2));
+  prof *= mix(.25 + 1.5 * lumps, .7 + .4 * shelf, laminar);
+  face = smoothstep(0., .08, e) * smoothstep(.34, .08, e) * len;
+  return prof * (.35 + .65 * len);
 }
 // optical thickness of cloud overhead. Three looks, blended by how far the storm has come:
 //   young: rounded heaps over each person;  old: those spread and merge;  banded: the rolling storm above.
